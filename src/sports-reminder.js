@@ -2,27 +2,195 @@ import cron from 'node-cron';
 import { EmbedBuilder } from 'discord.js';
 import { openai } from './mb01.js';
 import { executeMB01Tool } from './discord-tools.js';
+import { readDb, withDb } from './storage.js';
+
+const TZ = 'Asia/Jakarta';
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+const CHANNEL_ID = '1513124311710302291';
+const USER_PING = '<@419213146209779713>';
+const LEAD_MS = 15 * 60 * 1000;
+// Dua entri dianggap event yang sama kalau jam mulainya beda < 1 jam.
+const DEDUPE_WINDOW_MS = 60 * 60 * 1000;
+const MAX_EVENTS_PER_RUN = 10;
 
 let cronTask = null;
+let checking = false;
+// Hanya in-memory: mati saat restart supaya jadwal yang hilang bisa dipasang ulang.
+const pending = [];
+
+// Tanggal "hari ini" menurut WIB, bukan menurut jam server (VPS = UTC).
+function wibDateString(date = new Date()) {
+  return new Date(date.getTime() + WIB_OFFSET_MS).toISOString().split('T')[0];
+}
+
+function wibClockString(date = new Date()) {
+  return new Date(date.getTime() + WIB_OFFSET_MS).toISOString().slice(11, 16);
+}
+
+function formatWIB(ms) {
+  return new Intl.DateTimeFormat('id-ID', {
+    timeZone: TZ,
+    dateStyle: 'medium',
+    timeStyle: 'short'
+  }).format(new Date(ms)) + ' WIB';
+}
+
+// Kalau AI tidak menuliskan offset, anggap waktunya sudah WIB.
+function parseEventTime(raw) {
+  if (typeof raw !== 'string') return NaN;
+  const s = raw.trim();
+  if (!s) return NaN;
+  const hasZone = /(Z|[+-]\d{2}:?\d{2})$/.test(s);
+  return new Date(hasZone ? s : `${s.replace(' ', 'T')}+07:00`).getTime();
+}
+
+function extractJsonArray(text) {
+  const start = text.indexOf('[');
+  const end = text.lastIndexOf(']');
+  if (start === -1 || end <= start) return null;
+  const slice = text
+    .slice(start, end + 1)
+    // Model kadang membocorkan literal Python dari hasil tool.
+    .replace(/\bTrue\b/g, 'true')
+    .replace(/\bFalse\b/g, 'false')
+    .replace(/\bNone\b/g, 'null');
+  try {
+    const parsed = JSON.parse(slice);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Kuota Gemini free tier sering 429; retry dengan delay yang disarankan API.
+async function createCompletion(params, { retries = 3 } = {}) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await openai.chat.completions.create(params);
+    } catch (e) {
+      lastErr = e;
+      const is429 = e?.status === 429 || /\b429\b/.test(e?.message || '');
+      if (!is429 || attempt === retries) throw e;
+      const suggested = /retry in ([\d.]+)s/i.exec(e?.message || '');
+      const waitMs = suggested ? Math.ceil(parseFloat(suggested[1]) * 1000) + 1000 : 15000 * (attempt + 1);
+      console.warn(`[SportsReminder] 429, retry ${attempt + 1}/${retries} in ${waitMs} ms.`);
+      await sleep(waitMs);
+    }
+  }
+  throw lastErr;
+}
+
+// Nama event dari AI tidak stabil ("F1 GP Belgia 2026" vs "F1 Grand Prix Belgia"),
+// jadi identitas event = olahraga (dinormalisasi) + jam mulai yang berdekatan.
+const SPORT_ALIASES = [
+  [/(^|[^a-z])f1|formula\s*1|grand\s*prix|gp\b/, 'f1'],
+  [/moto\s*3/, 'moto3'],
+  [/moto\s*gp/, 'motogp'],
+  [/liverpool|lfc|the\s*reds/, 'liverpool'],
+  [/timnas|indonesia|garuda/, 'timnas']
+];
+
+function normalizeSport(raw) {
+  const s = String(raw ?? '').toLowerCase().trim();
+  for (const [pattern, name] of SPORT_ALIASES) {
+    if (pattern.test(s)) return name;
+  }
+  return s.replace(/[^a-z0-9]/g, '') || 'lainnya';
+}
+
+function isSameEvent(a, b) {
+  return a.sport === b.sport && Math.abs(a.time - b.time) <= DEDUPE_WINDOW_MS;
+}
+
+function readSentRecords() {
+  const db = readDb();
+  const list = db.sportsReminders;
+  return Array.isArray(list) ? list.filter((r) => r && typeof r.time === 'number') : [];
+}
+
+function alreadySent(record) {
+  return readSentRecords().some((r) => isSameEvent(r, record));
+}
+
+function markSent(record) {
+  const cutoff = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  withDb((db) => {
+    const prev = Array.isArray(db.sportsReminders) ? db.sportsReminders : [];
+    const kept = prev.filter((r) => r && typeof r.sentAt === 'number' && r.sentAt >= cutoff);
+    if (!kept.some((r) => isSameEvent(r, record))) {
+      kept.push({ ...record, sentAt: Date.now() });
+    }
+    db.sportsReminders = kept;
+    return db;
+  });
+}
+
+async function generateAICheer(sportName) {
+  try {
+    const res = await createCompletion({
+      model: 'gemini/gemini-2.5-flash-lite',
+      messages: [{
+        role: 'user',
+        content: `Buatkan 1 kalimat semangat super heboh dan gaul untuk mendukung ${sportName} yang akan tanding 15 menit lagi! Fokus ke tokoh utama jika ada (misal: Max Verstappen untuk F1, Veda Pratama untuk Moto3, atau secara umum untuk Liverpool/Timnas). Maks 15 kata, gunakan emoji yang relevan, jangan berikan awalan/akhiran tambahan.`
+      }],
+      temperature: 0.9
+    }, { retries: 1 });
+    return '\n\n' + res.choices[0].message.content.trim();
+  } catch (e) {
+    console.error('[SportsReminder] Failed to generate AI cheer:', e.message);
+    return '\n\n🔥 Ayo semangat bertanding!';
+  }
+}
+
+async function sendReminder(channel, item, eventTime, record, immediate) {
+  // Tandai duluan, sebelum await apa pun, supaya dua timer yang berbarengan tidak dobel kirim.
+  if (alreadySent(record)) return;
+  markSent(record);
+
+  const cheer = await generateAICheer(item.sport);
+  const when = immediate
+    ? 'akan **SEGERA DIMULAI**'
+    : 'akan dimulai dalam **15 menit**';
+
+  const embed = new EmbedBuilder()
+    .setColor('#ff0000')
+    .setTitle(`🚨 PENGINGAT OLAHRAGA: ${item.sport}`)
+    .setDescription(`Halo ${USER_PING}!\n**${item.event}** ${when}! Bersiap-siap!${cheer}`)
+    .addFields({ name: 'Jadwal Mulai', value: formatWIB(eventTime), inline: true })
+    .setTimestamp(eventTime);
+
+  await channel.send({ embeds: [embed] }).catch(console.error);
+}
 
 async function checkSchedule(client) {
-  const channelId = '1513124311710302291';
+  // Cek startup dan cron harian bisa bertabrakan; satu jalan dulu, sisanya dilewat.
+  if (checking) {
+    console.log('[SportsReminder] Pengecekan lain masih jalan, dilewat.');
+    return;
+  }
+  checking = true;
   try {
-    const channel = client.channels.cache.get(channelId) || await client.channels.fetch(channelId);
+    const channel = client.channels.cache.get(CHANNEL_ID) || await client.channels.fetch(CHANNEL_ID);
     if (!channel) return;
 
-    const todayDate = new Date().toISOString().split('T')[0];
-    
-    const prompt = `Anda adalah asisten olahraga cerdas. Tugas Anda mencari jadwal HARI INI (${todayDate}) untuk 4 entitas berikut:
+    const now = new Date();
+    const todayDate = wibDateString(now);
+
+    const prompt = `Anda adalah asisten olahraga cerdas. Waktu sekarang: ${todayDate} pukul ${wibClockString(now)} WIB (UTC+7).
+Tugas Anda mencari jadwal HARI INI menurut kalender WIB (${todayDate}) untuk 4 entitas berikut:
 1. Moto3
 2. F1 (Formula 1)
 3. Tim sepak bola Liverpool FC
 4. Tim Nasional (Timnas) Sepak Bola Indonesia
 
 Gunakan tool 'search_web' beberapa kali dengan berbagai kata kunci jika perlu. Cari jadwal terbaru HARI INI saja.
-Setelah selesai mencari, kembalikan HANYA array JSON mentah tanpa blok markdown (\`\`\`json).
+PENTING soal waktu: semua jadwal harus dikonversi ke WIB (Asia/Jakarta, UTC+7) dan ditulis dengan offset +07:00. Jangan pakai UTC/GMT/CET/WIB tanpa offset.
+Setelah selesai mencari, kembalikan HANYA array JSON mentah tanpa blok markdown (\`\`\`json) dan tanpa kalimat lain.
 Format obyek JSON di dalam array:
-{ "sport": "Kategori (contoh: F1/Liverpool)", "event": "Nama Event", "time": "Waktu mulai dalam format ISO 8601 dengan timezone (contoh: 2026-06-07T14:00:00+07:00 untuk WIB)" }
+{ "sport": "Kategori (contoh: F1/Liverpool)", "event": "Nama Event", "time": "Waktu mulai WIB dalam ISO 8601 dengan offset +07:00 (contoh: ${todayDate}T21:00:00+07:00)" }
 
 Jika hari ini tidak ada jadwal untuk suatu entitas, jangan masukkan ke array. Jika tidak ada jadwal sama sekali hari ini, kembalikan [].`;
 
@@ -37,11 +205,11 @@ Jika hari ini tidak ada jadwal untuk suatu entitas, jangan masukkan ke array. Ji
       }
     ];
 
-    let messages = [{ role: 'user', content: prompt }];
-    let jsonOutput = null;
+    const messages = [{ role: 'user', content: prompt }];
+    let data = null;
 
     for (let i = 0; i < 7; i++) {
-      const res = await openai.chat.completions.create({
+      const res = await createCompletion({
         model: 'gemini/gemini-2.5-flash-lite',
         messages,
         tools,
@@ -54,89 +222,89 @@ Jika hari ini tidak ada jadwal untuk suatu entitas, jangan masukkan ke array. Ji
       if (msg.tool_calls && msg.tool_calls.length > 0) {
         for (const call of msg.tool_calls) {
           if (call.function.name === 'search_web') {
-            const args = JSON.parse(call.function.arguments);
-            const toolRes = await executeMB01Tool('search_web', args, {});
+            let toolRes;
+            try {
+              toolRes = await executeMB01Tool('search_web', JSON.parse(call.function.arguments), {});
+            } catch (e) {
+              toolRes = { error: e.message };
+            }
             messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(toolRes) });
+          } else {
+            messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ error: 'tool tidak tersedia' }) });
           }
         }
-      } else if (msg.content) {
-        jsonOutput = msg.content;
-        break;
+        continue;
+      }
+
+      if (msg.content) {
+        data = extractJsonArray(msg.content);
+        if (data) break;
+        console.warn('[SportsReminder] Balasan AI bukan array JSON, minta ulang.');
+        messages.push({ role: 'user', content: 'Balas ULANG hanya dengan array JSON mentah sesuai format, tanpa teks lain.' });
       }
     }
 
-    if (jsonOutput) {
-      const cleanedJson = jsonOutput.replace(/```json/i, '').replace(/```/g, '').trim();
-      const data = JSON.parse(cleanedJson);
-      const now = Date.now();
-      
-      for (const item of data) {
-        const eventTime = new Date(item.time).getTime();
-        if (isNaN(eventTime)) continue;
+    if (!data) {
+      console.warn('[SportsReminder] Tidak mendapat array JSON jadwal.');
+      return;
+    }
 
-        // Calculate 15 minutes before
-        const targetTime = eventTime - (15 * 60 * 1000);
-        const waitMs = targetTime - now;
-        const userPing = '<@419213146209779713>';
+    for (const item of data.slice(0, MAX_EVENTS_PER_RUN)) {
+      if (!item?.sport || !item?.event) continue;
+      const eventTime = parseEventTime(item.time);
+      if (isNaN(eventTime)) {
+        console.warn(`[SportsReminder] Waktu tidak valid untuk ${item.event}: ${item.time}`);
+        continue;
+      }
 
-        // Helper function to generate AI cheer
-        const generateAICheer = async (sportName) => {
-            try {
-                const res = await openai.chat.completions.create({
-                    model: 'gemini/gemini-2.5-flash-lite',
-                    messages: [{
-                        role: 'user',
-                        content: `Buatkan 1 kalimat semangat super heboh dan gaul untuk mendukung ${sportName} yang akan tanding 15 menit lagi! Fokus ke tokoh utama jika ada (misal: Max Verstappen untuk F1, Veda Pratama untuk Moto3, atau secara umum untuk Liverpool/Timnas). Maks 15 kata, gunakan emoji yang relevan, jangan berikan awalan/akhiran tambahan.`
-                    }],
-                    temperature: 0.9
-                });
-                return '\n\n' + res.choices[0].message.content.trim();
-            } catch (e) {
-                console.error('[SportsReminder] Failed to generate AI cheer:', e.message);
-                return '\n\n🔥 Ayo semangat bertanding!';
-            }
-        };
+      const record = { sport: normalizeSport(item.sport), time: eventTime, event: String(item.event) };
 
-        // Only schedule if the reminder time is in the future, and within the next 24 hours
-        if (waitMs > 0 && waitMs < 24 * 60 * 60 * 1000) {
-          console.log(`[SportsReminder] Scheduled reminder for ${item.event} in ${waitMs} ms.`);
-          setTimeout(async () => {
-            const customCheer = await generateAICheer(item.sport);
-            const embedDescription = `Halo ${userPing}!\n**${item.event}** akan dimulai dalam **15 menit**! Bersiap-siap!${customCheer}`;
+      // Dobel bisa datang dari AI mengulang event yang sama dalam satu array (pending),
+      // atau dari restart setelah pengingat terkirim (sent, tersimpan di .data/db.json).
+      if (pending.some((p) => isSameEvent(p, record))) {
+        console.log(`[SportsReminder] Lewati duplikat dalam satu batch: ${item.event}`);
+        continue;
+      }
+      if (alreadySent(record)) {
+        console.log(`[SportsReminder] Lewati, sudah pernah dikirim: ${item.event}`);
+        continue;
+      }
 
-            const embed = new EmbedBuilder()
-              .setColor('#ff0000')
-              .setTitle(`🚨 PENGINGAT OLAHRAGA: ${item.sport}`)
-              .setDescription(embedDescription)
-              .setTimestamp(eventTime);
-            channel.send({ embeds: [embed] }).catch(console.error);
-          }, waitMs);
-        } else if (waitMs <= 0 && eventTime > now) {
-            // If it's already less than 15 minutes to start, send it immediately!
-            const customCheer = await generateAICheer(item.sport);
-            const embedDescriptionImmediate = `Halo ${userPing}!\n**${item.event}** akan SEGERA DIMULAI! Bersiap-siap!${customCheer}`;
+      const waitMs = eventTime - LEAD_MS - Date.now();
 
-            const embed = new EmbedBuilder()
-              .setColor('#ff0000')
-              .setTitle(`🚨 PENGINGAT OLAHRAGA: ${item.sport}`)
-              .setDescription(embedDescriptionImmediate)
-              .setTimestamp(eventTime);
-            channel.send({ embeds: [embed] }).catch(console.error);
-        }
+      if (waitMs > 0 && waitMs < 24 * 60 * 60 * 1000) {
+        pending.push(record);
+        console.log(`[SportsReminder] Scheduled ${item.event} (${formatWIB(eventTime)}) in ${waitMs} ms.`);
+        setTimeout(() => {
+          const i = pending.indexOf(record);
+          if (i !== -1) pending.splice(i, 1);
+          sendReminder(channel, item, eventTime, record, false).catch(console.error);
+        }, waitMs);
+      } else if (waitMs <= 0 && eventTime > Date.now()) {
+        // Sudah kurang dari 15 menit ke start, kirim sekarang.
+        await sendReminder(channel, item, eventTime, record, true);
       }
     }
   } catch (e) {
     console.error('[SportsReminder] Error:', e.message);
+  } finally {
+    checking = false;
   }
 }
 
 export function startSportsReminder(client) {
-  // Check every day at 00:15 server time
+  // Kalau dipanggil dua kali, jangan tinggalkan cron lama yang masih hidup.
+  if (cronTask) {
+    cronTask.stop();
+    cronTask = null;
+  }
+
+  // Setiap hari 00:15 WIB (server VPS jalan di UTC, jadi timezone wajib dieksplisitkan).
   cronTask = cron.schedule('15 0 * * *', () => {
-    console.log('[SportsReminder] Running daily schedule check...');
+    console.log('[SportsReminder] Running daily schedule check (WIB)...');
     checkSchedule(client);
-  });
-  
+  }, { timezone: TZ, noOverlap: true });
+
   // Run once on startup just to be sure we don't miss today's events if bot restarts
   console.log('[SportsReminder] Running startup schedule check...');
   checkSchedule(client);
