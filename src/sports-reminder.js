@@ -85,12 +85,14 @@ async function createCompletion(params, { retries = 3 } = {}) {
 
 // Nama event dari AI tidak stabil ("F1 GP Belgia 2026" vs "F1 Grand Prix Belgia"),
 // jadi identitas event = olahraga (dinormalisasi) + jam mulai yang berdekatan.
+// Urutan penting: cek yang spesifik dulu. Kalau F1 didahulukan, "Moto3 GP Inggris"
+// dan "MotoGP" ikut tersambar pola GP/grand prix lalu dianggap event F1.
 const SPORT_ALIASES = [
-  [/(^|[^a-z])f1|formula\s*1|grand\s*prix|gp\b/, 'f1'],
   [/moto\s*3/, 'moto3'],
   [/moto\s*gp/, 'motogp'],
   [/liverpool|lfc|the\s*reds/, 'liverpool'],
-  [/timnas|indonesia|garuda/, 'timnas']
+  [/timnas|indonesia|garuda/, 'timnas'],
+  [/\bf1\b|formula\s*1|grand\s*prix|\bgp\b/, 'f1']
 ];
 
 function normalizeSport(raw) {
@@ -175,7 +177,7 @@ Tugas Anda mencari jadwal HARI INI menurut kalender WIB (${todayDate}) untuk 4 e
 3. Tim sepak bola Liverpool FC
 4. Tim Nasional (Timnas) Sepak Bola Indonesia
 
-Gunakan tool 'search_web' beberapa kali dengan berbagai kata kunci jika perlu. Cari jadwal terbaru HARI INI saja.
+WAJIB: panggil 'search_web' minimal satu kali TERPISAH untuk setiap entitas di atas (Moto3, F1, Liverpool, Timnas), memakai kata kunci spesifik entitas itu plus tanggal ${todayDate}. Jangan menyimpulkan sebuah entitas tidak bertanding sebelum entitas itu benar-benar dicari sendiri. Cari jadwal terbaru HARI INI saja.
 PENTING soal waktu: semua jadwal harus dikonversi ke WIB (Asia/Jakarta, UTC+7) dan ditulis dengan offset +07:00. Jangan pakai UTC/GMT/CET/WIB tanpa offset.
 Setelah selesai mencari, kembalikan HANYA array JSON mentah tanpa blok markdown (\`\`\`json) dan tanpa kalimat lain.
 Format obyek JSON di dalam array:
@@ -197,7 +199,9 @@ Jika hari ini tidak ada jadwal untuk suatu entitas, jangan masukkan ke array. Ji
   const messages = [{ role: 'user', content: prompt }];
   let data = null;
 
-  for (let i = 0; i < 7; i++) {
+  // Empat entitas dicari terpisah, jadi butuh ruang giliran lebih banyak.
+  // Aman karena hasilnya di-cache: pencarian penuh cuma sekali per hari.
+  for (let i = 0; i < 10; i++) {
     const res = await createCompletion({
       model: 'gemini/gemini-2.5-flash-lite',
       messages,
