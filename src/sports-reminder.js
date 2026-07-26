@@ -165,21 +165,10 @@ async function sendReminder(channel, item, eventTime, record, immediate) {
   await channel.send({ embeds: [embed] }).catch(console.error);
 }
 
-async function checkSchedule(client) {
-  // Cek startup dan cron harian bisa bertabrakan; satu jalan dulu, sisanya dilewat.
-  if (checking) {
-    console.log('[SportsReminder] Pengecekan lain masih jalan, dilewat.');
-    return;
-  }
-  checking = true;
-  try {
-    const channel = client.channels.cache.get(CHANNEL_ID) || await client.channels.fetch(CHANNEL_ID);
-    if (!channel) return;
+async function fetchScheduleFromAI(todayDate) {
+  const now = new Date();
 
-    const now = new Date();
-    const todayDate = wibDateString(now);
-
-    const prompt = `Anda adalah asisten olahraga cerdas. Waktu sekarang: ${todayDate} pukul ${wibClockString(now)} WIB (UTC+7).
+  const prompt = `Anda adalah asisten olahraga cerdas. Waktu sekarang: ${todayDate} pukul ${wibClockString(now)} WIB (UTC+7).
 Tugas Anda mencari jadwal HARI INI menurut kalender WIB (${todayDate}) untuk 4 entitas berikut:
 1. Moto3
 2. F1 (Formula 1)
@@ -194,77 +183,133 @@ Format obyek JSON di dalam array:
 
 Jika hari ini tidak ada jadwal untuk suatu entitas, jangan masukkan ke array. Jika tidak ada jadwal sama sekali hari ini, kembalikan [].`;
 
-    const tools = [
-      {
-        type: 'function',
-        function: {
-          name: 'search_web',
-          description: 'Lakukan pencarian web Google.',
-          parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }
-        }
+  const tools = [
+    {
+      type: 'function',
+      function: {
+        name: 'search_web',
+        description: 'Lakukan pencarian web Google.',
+        parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] }
       }
-    ];
+    }
+  ];
 
-    const messages = [{ role: 'user', content: prompt }];
-    let data = null;
+  const messages = [{ role: 'user', content: prompt }];
+  let data = null;
 
-    for (let i = 0; i < 7; i++) {
-      const res = await createCompletion({
-        model: 'gemini/gemini-2.5-flash-lite',
-        messages,
-        tools,
-        temperature: 0.1
-      });
+  for (let i = 0; i < 7; i++) {
+    const res = await createCompletion({
+      model: 'gemini/gemini-2.5-flash-lite',
+      messages,
+      tools,
+      temperature: 0.1
+    });
 
-      const msg = res.choices[0].message;
-      messages.push(msg);
+    const msg = res.choices[0].message;
+    messages.push(msg);
 
-      if (msg.tool_calls && msg.tool_calls.length > 0) {
-        for (const call of msg.tool_calls) {
-          if (call.function.name === 'search_web') {
-            let toolRes;
-            try {
-              toolRes = await executeMB01Tool('search_web', JSON.parse(call.function.arguments), {});
-            } catch (e) {
-              toolRes = { error: e.message };
-            }
-            messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(toolRes) });
-          } else {
-            messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ error: 'tool tidak tersedia' }) });
+    if (msg.tool_calls && msg.tool_calls.length > 0) {
+      for (const call of msg.tool_calls) {
+        if (call.function.name === 'search_web') {
+          let toolRes;
+          try {
+            toolRes = await executeMB01Tool('search_web', JSON.parse(call.function.arguments), {});
+          } catch (e) {
+            toolRes = { error: e.message };
           }
+          messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(toolRes) });
+        } else {
+          messages.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify({ error: 'tool tidak tersedia' }) });
         }
-        continue;
       }
-
-      if (msg.content) {
-        data = extractJsonArray(msg.content);
-        if (data) break;
-        console.warn('[SportsReminder] Balasan AI bukan array JSON, minta ulang.');
-        messages.push({ role: 'user', content: 'Balas ULANG hanya dengan array JSON mentah sesuai format, tanpa teks lain.' });
-      }
+      continue;
     }
 
-    if (!data) {
-      console.warn('[SportsReminder] Tidak mendapat array JSON jadwal.');
-      return;
+    if (msg.content) {
+      data = extractJsonArray(msg.content);
+      if (data) break;
+      console.warn('[SportsReminder] Balasan AI bukan array JSON, minta ulang.');
+      messages.push({ role: 'user', content: 'Balas ULANG hanya dengan array JSON mentah sesuai format, tanpa teks lain.' });
     }
+  }
 
-    for (const item of data.slice(0, MAX_EVENTS_PER_RUN)) {
-      if (!item?.sport || !item?.event) continue;
-      const eventTime = parseEventTime(item.time);
-      if (isNaN(eventTime)) {
-        console.warn(`[SportsReminder] Waktu tidak valid untuk ${item.event}: ${item.time}`);
-        continue;
-      }
+  if (!data) return null;
 
-      const record = { sport: normalizeSport(item.sport), time: eventTime, event: String(item.event) };
+  const events = [];
+  for (const item of data.slice(0, MAX_EVENTS_PER_RUN)) {
+    if (!item?.sport || !item?.event) continue;
+    const time = parseEventTime(item.time);
+    if (isNaN(time)) {
+      console.warn(`[SportsReminder] Waktu tidak valid untuk ${item.event}: ${item.time}`);
+      continue;
+    }
+    const entry = { sport: String(item.sport), sportKey: normalizeSport(item.sport), event: String(item.event), time };
+    // AI kadang mengulang event yang sama dalam satu balasan.
+    if (events.some((e) => isSameEvent({ sport: e.sportKey, time: e.time }, { sport: entry.sportKey, time }))) {
+      console.log(`[SportsReminder] Lewati duplikat dalam satu batch: ${entry.event}`);
+      continue;
+    }
+    events.push(entry);
+  }
+  return events;
+}
 
-      // Dobel bisa datang dari AI mengulang event yang sama dalam satu array (pending),
-      // atau dari restart setelah pengingat terkirim (sent, tersimpan di .data/db.json).
-      if (pending.some((p) => isSameEvent(p, record))) {
-        console.log(`[SportsReminder] Lewati duplikat dalam satu batch: ${item.event}`);
-        continue;
-      }
+function readCachedSchedule(todayDate) {
+  const cache = readDb().sportsSchedule;
+  if (!cache || cache.date !== todayDate || !Array.isArray(cache.events)) return null;
+  return cache.events.filter((e) => e && typeof e.time === 'number' && e.event);
+}
+
+function writeCachedSchedule(todayDate, events) {
+  withDb((db) => {
+    db.sportsSchedule = { date: todayDate, fetchedAt: Date.now(), events };
+    return db;
+  });
+}
+
+// Jawaban AI tidak konsisten antar panggilan (jam event bisa geser berjam-jam),
+// jadi hasil pertama di hari WIB itu dikunci dan dipakai ulang sampai ganti hari.
+async function getTodaySchedule(todayDate) {
+  const cached = readCachedSchedule(todayDate);
+  if (cached) {
+    console.log(`[SportsReminder] Pakai jadwal tersimpan untuk ${todayDate} (${cached.length} event).`);
+    return cached;
+  }
+
+  const fresh = await fetchScheduleFromAI(todayDate);
+  if (!fresh) {
+    // Jangan simpan kegagalan; biar percobaan berikutnya tanya lagi.
+    console.warn('[SportsReminder] Tidak mendapat array JSON jadwal.');
+    return null;
+  }
+
+  writeCachedSchedule(todayDate, fresh);
+  console.log(`[SportsReminder] Jadwal ${todayDate} disimpan (${fresh.length} event).`);
+  return fresh;
+}
+
+async function checkSchedule(client) {
+  // Cek startup dan cron harian bisa bertabrakan; satu jalan dulu, sisanya dilewat.
+  if (checking) {
+    console.log('[SportsReminder] Pengecekan lain masih jalan, dilewat.');
+    return;
+  }
+  checking = true;
+  try {
+    const channel = client.channels.cache.get(CHANNEL_ID) || await client.channels.fetch(CHANNEL_ID);
+    if (!channel) return;
+
+    const todayDate = wibDateString();
+    const events = await getTodaySchedule(todayDate);
+    if (!events) return;
+
+    for (const item of events) {
+      const eventTime = item.time;
+      const record = { sport: item.sportKey, time: eventTime, event: item.event };
+
+      // Timer hilang saat restart, jadi pending hanya in-memory; sent tersimpan di
+      // .data/db.json supaya restart tidak mengirim ulang yang sudah dikirim.
+      if (pending.some((p) => isSameEvent(p, record))) continue;
       if (alreadySent(record)) {
         console.log(`[SportsReminder] Lewati, sudah pernah dikirim: ${item.event}`);
         continue;
