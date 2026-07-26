@@ -177,13 +177,20 @@ Tugas Anda mencari jadwal HARI INI menurut kalender WIB (${todayDate}) untuk 4 e
 3. Tim sepak bola Liverpool FC
 4. Tim Nasional (Timnas) Sepak Bola Indonesia
 
-WAJIB: panggil 'search_web' minimal satu kali TERPISAH untuk setiap entitas di atas (Moto3, F1, Liverpool, Timnas), memakai kata kunci spesifik entitas itu plus tanggal ${todayDate}. Jangan menyimpulkan sebuah entitas tidak bertanding sebelum entitas itu benar-benar dicari sendiri. Cari jadwal terbaru HARI INI saja.
+Panggil 'search_web' minimal satu kali TERPISAH untuk setiap entitas di atas, memakai kata kunci spesifik entitas itu plus tanggal ${todayDate}. Cari jadwal terbaru HARI INI saja.
+
+ATURAN PALING PENTING - JANGAN MENGARANG:
+- Masukkan sebuah event HANYA jika jam mulainya tertulis eksplisit di hasil pencarian.
+- Dilarang menebak, membulatkan, atau memakai jam "biasanya". Kalau hasil pencarian tidak menyebut jam yang jelas, KOSONGKAN entitas itu.
+- Entitas yang tidak bertanding hari ini, atau yang jamnya tidak ketemu, TIDAK BOLEH dimasukkan ke array. Array kosong adalah jawaban yang benar dan dapat diterima.
+- Setiap event wajib menyertakan "source", yaitu URL hasil pencarian tempat jam itu tertulis. Tanpa sumber, event akan dibuang.
+
 PENTING soal waktu: semua jadwal harus dikonversi ke WIB (Asia/Jakarta, UTC+7) dan ditulis dengan offset +07:00. Jangan pakai UTC/GMT/CET/WIB tanpa offset.
 Setelah selesai mencari, kembalikan HANYA array JSON mentah tanpa blok markdown (\`\`\`json) dan tanpa kalimat lain.
 Format obyek JSON di dalam array:
-{ "sport": "Kategori (contoh: F1/Liverpool)", "event": "Nama Event", "time": "Waktu mulai WIB dalam ISO 8601 dengan offset +07:00 (contoh: ${todayDate}T21:00:00+07:00)" }
+{ "sport": "Kategori (contoh: F1/Liverpool)", "event": "Nama Event lengkap", "time": "Waktu mulai WIB dalam ISO 8601 dengan offset +07:00 (contoh: ${todayDate}T21:00:00+07:00)", "source": "URL sumber jam tersebut" }
 
-Jika hari ini tidak ada jadwal untuk suatu entitas, jangan masukkan ke array. Jika tidak ada jadwal sama sekali hari ini, kembalikan [].`;
+Jika tidak ada jadwal sama sekali hari ini, kembalikan [].`;
 
   const tools = [
     {
@@ -247,7 +254,14 @@ Jika hari ini tidak ada jadwal untuk suatu entitas, jangan masukkan ke array. Ji
       console.warn(`[SportsReminder] Waktu tidak valid untuk ${item.event}: ${item.time}`);
       continue;
     }
-    const entry = { sport: String(item.sport), sportKey: normalizeSport(item.sport), event: String(item.event), time };
+    // Tanpa sumber, jam itu kemungkinan besar karangan model, bukan hasil baca jadwal.
+    const source = typeof item.source === 'string' ? item.source.trim() : '';
+    if (!/^https?:\/\/\S+|\w+\.\w{2,}/.test(source)) {
+      console.warn(`[SportsReminder] Buang "${item.event}", tanpa sumber yang sah: ${JSON.stringify(item.source ?? null)}`);
+      continue;
+    }
+
+    const entry = { sport: String(item.sport), sportKey: normalizeSport(item.sport), event: String(item.event), time, source };
     // AI kadang mengulang event yang sama dalam satu balasan.
     if (events.some((e) => isSameEvent({ sport: e.sportKey, time: e.time }, { sport: entry.sportKey, time }))) {
       console.log(`[SportsReminder] Lewati duplikat dalam satu batch: ${entry.event}`);
