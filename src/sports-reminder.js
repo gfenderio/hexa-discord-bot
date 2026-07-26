@@ -3,6 +3,7 @@ import { EmbedBuilder } from 'discord.js';
 import { openai } from './mb01.js';
 import { readDb, withDb } from './storage.js';
 import { fetchSchedule, wibDateString } from './sports-sources.js';
+import { escapeHtml, sendTelegram, telegramEnabled } from './telegram.js';
 
 const TZ = 'Asia/Jakarta';
 const CHANNEL_ID = '1513124311710302291';
@@ -130,6 +131,19 @@ async function sendReminder(channel, item, eventTime, record, immediate) {
   if (/^https?:\/\//.test(item.source ?? '')) embed.setURL(item.source);
 
   await channel.send({ embeds: [embed] }).catch(console.error);
+
+  // Telegram dapat isi yang sama. Kegagalannya tidak boleh mengganggu Discord,
+  // dan markSent() sudah jalan duluan jadi tidak ada risiko kirim ganda.
+  const plainWhen = immediate ? 'akan <b>SEGERA DIMULAI</b>' : 'akan dimulai dalam <b>15 menit</b>';
+  const link = /^https?:\/\//.test(item.source ?? '')
+    ? `\n<a href="${escapeHtml(item.source)}">sumber jadwal</a>`
+    : '';
+  await sendTelegram(
+    `🚨 <b>PENGINGAT OLAHRAGA: ${escapeHtml(item.sport)}</b>\n\n` +
+    `<b>${escapeHtml(item.event)}</b> ${plainWhen}! Bersiap-siap!\n` +
+    `🕒 ${escapeHtml(formatWIB(eventTime))}` +
+    `${cheer ? '\n' + escapeHtml(cheer.trim()) : ''}${link}`
+  );
 }
 
 async function fetchTodaySchedule(todayDate) {
@@ -252,6 +266,8 @@ export function startSportsReminder(client) {
     console.log('[SportsReminder] Running daily schedule check (WIB)...');
     checkSchedule(client);
   }, { timezone: TZ, noOverlap: true });
+
+  console.log(`[SportsReminder] Notifikasi Telegram: ${telegramEnabled() ? 'aktif' : 'nonaktif (TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID belum diisi)'}`);
 
   // Run once on startup just to be sure we don't miss today's events if bot restarts
   console.log('[SportsReminder] Running startup schedule check...');
