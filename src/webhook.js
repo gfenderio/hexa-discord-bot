@@ -1,16 +1,12 @@
 import express from 'express';
 import bodyParser from 'body-parser';
 import { EmbedBuilder } from 'discord.js';
-import OpenAI from 'openai';
-import { ENV } from './env.js';
+import { openai } from './ai.js';
 
 const app = express();
 app.use(bodyParser.json());
 
-const openai = new OpenAI({
-  baseURL: ENV.N9ROUTER_URL,
-  apiKey: ENV.N9ROUTER_KEY
-});
+
 
 export function startWebhookServer(discordClient) {
   app.post('/github-webhook', async (req, res) => {
@@ -63,7 +59,7 @@ ${combinedPatch.slice(0, 15000)}
 \`\`\`
 `;
           const response = await openai.chat.completions.create({
-            model: 'gemini/gemini-1.5-pro',
+            model: 'gemini-2.5-pro',
             messages: [{ role: 'user', content: prompt }],
             temperature: 0.3
           });

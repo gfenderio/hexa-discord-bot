@@ -223,7 +223,7 @@ export const MB01_TOOLS_DECLARATION = [
       parameters: {
         type: 'object',
         properties: {
-          model_name: { type: 'string', description: 'Nama model (misal: gemini/gemini-2.5-pro)' }
+          model_name: { type: 'string', description: 'Nama model (misal: gemini-2.5-pro)' }
         },
         required: ['model_name'],
         additionalProperties: false
@@ -514,15 +514,13 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
 
       case 'get_9router_models': {
         try {
-          // You can also fetch from http://localhost:20128/v1/models if 9router supports it
-          // For now, return a static/common list supported by 9router standard config
+          // Kolam key bot ini hanya berisi key Gemini, jadi cuma model Gemini
+          // yang bisa dilayani. Menawarkan Claude/GPT di sini bikin request gagal.
           return {
             models: [
-              "gemini/gemini-2.5-flash",
-              "gemini/gemini-2.5-pro",
-              "claude-3-5-sonnet",
-              "gpt-4o",
-              "gpt-4o-mini"
+              "gemini-2.5-flash-lite",
+              "gemini-2.5-flash",
+              "gemini-2.5-pro"
             ],
             message: "Gunakan set_9router_model dengan salah satu nama model di atas."
           };

@@ -1,19 +1,15 @@
 import { EmbedBuilder } from 'discord.js';
-import OpenAI from 'openai';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { ENV } from './env.js';
+import { openai } from './ai.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const HISTORY_FETCH_LIMIT = 40;
 
-const openai = new OpenAI({
-  apiKey: ENV.N9ROUTER_KEY,
-  baseURL: ENV.N9ROUTER_URL
-});
+
 
 export function buildNugasWelcomeEmbed({ user, avatarUrl }) {
   const embed = new EmbedBuilder()

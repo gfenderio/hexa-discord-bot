@@ -15,10 +15,14 @@ export const ENV = {
   NOTION_DATABASE_ID: required('NOTION_DATABASE_ID'),
   NOTION_STANDUP_CHANNEL_ID: process.env.NOTION_STANDUP_CHANNEL_ID || '1512690120875311105',
   GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
-  // Alamat n9router. Di VPS bot dan router satu mesin, jadi localhost.
-  // Di Heroku tidak ada localhost: wajib diisi alamat router yang bisa dijangkau publik.
-  N9ROUTER_URL: process.env.N9ROUTER_URL || 'http://localhost:20128/v1',
-  N9ROUTER_KEY: process.env.N9ROUTER_KEY || 'sk-router-dummy'
+  // Endpoint Google yang kompatibel dengan OpenAI SDK. Diisi manual hanya kalau
+  // suatu saat mau balik lewat router sendiri (mis. http://IP:20128/v1).
+  AI_BASE_URL: process.env.AI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/',
+  // Kolam key yang dipakai bergantian. Satu key pun boleh, lewat GEMINI_API_KEY.
+  GEMINI_API_KEYS: (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '')
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean)
 };
 
 

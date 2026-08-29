@@ -1,0 +1,131 @@
+// Kolam API key Gemini + rotasi round-robin.
+//
+// Dulu tugas ini dipegang n9router yang jalan di VPS. Sekarang bot menembak
+// langsung ke endpoint Google yang formatnya kompatibel dengan OpenAI SDK,
+// jadi tidak ada mesin perantara yang perlu dihidupkan.
+//
+// Perilaku yang dipertahankan dari n9router:
+// - key dipakai bergantian (round-robin) supaya kuota gratis tiap key awet
+// - key yang kena 429 diistirahatkan sebentar, request lompat ke key berikutnya
+import OpenAI from 'openai';
+import { ENV } from './env.js';
+
+// Nama Stand, biar tampilan /keys tetap seperti dulu.
+const STAND_NAMES = ['Highway Star', 'Metallica', 'Diver Down', 'Weather Report', 'Catch the Rainbow'];
+
+const COOLDOWN_DEFAULT_MS = 60_000;
+
+const isGoogleEndpoint = ENV.AI_BASE_URL.includes('generativelanguage.googleapis.com');
+
+const pool = ENV.GEMINI_API_KEYS.map((apiKey, i) => ({
+  name: STAND_NAMES[i] || `Key #${i + 1}`,
+  // maxRetries 0: kalau satu key kena 429, jangan diulang di key yang sama —
+  // gunanya rotasi ini justru supaya langsung lompat ke key berikutnya.
+  client: new OpenAI({ apiKey, baseURL: ENV.AI_BASE_URL, maxRetries: 0 }),
+  lastUsedAt: null,
+  lastError: null,
+  cooldownUntil: 0,
+  ok: 0,
+  fail: 0
+}));
+
+let cursor = 0;
+
+// n9router memakai nama bergaya "gemini/gemini-2.5-pro". Google sendiri hanya
+// mau "gemini-2.5-pro", jadi awalan providernya dibuang.
+function normalizeModel(model) {
+  if (!isGoogleEndpoint || typeof model !== 'string') return model;
+  return model.includes('/') ? model.slice(model.indexOf('/') + 1) : model;
+}
+
+function isRateLimit(err) {
+  return err?.status === 429 || /\b429\b/.test(err?.message || '');
+}
+
+// Selain 429, hanya gangguan sementara di sisi server yang layak dicoba ke key
+// lain. Prompt yang salah bentuk akan gagal di semua key, jadi langsung dilempar.
+function isWorthRetrying(err) {
+  if (isRateLimit(err)) return true;
+  const status = err?.status;
+  if (typeof status === 'number' && status >= 500) return true;
+  return ['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'].includes(err?.code);
+}
+
+function cooldownFor(err) {
+  const suggested = /retry in ([\d.]+)s/i.exec(err?.message || '');
+  if (suggested) return Math.ceil(parseFloat(suggested[1]) * 1000) + 1000;
+  return COOLDOWN_DEFAULT_MS;
+}
+
+async function createCompletion(params) {
+  if (pool.length === 0) {
+    throw new Error('Tidak ada API key Gemini. Isi GEMINI_API_KEYS (dipisah koma) atau GEMINI_API_KEY.');
+  }
+
+  const body = { ...params, model: normalizeModel(params.model) };
+  const now = () => Date.now();
+  let lastErr = null;
+
+  // Satu putaran penuh: tiap key dicoba paling banyak sekali per request.
+  for (let attempt = 0; attempt < pool.length; attempt++) {
+    const entry = pool[(cursor + attempt) % pool.length];
+    if (entry.cooldownUntil > now()) continue;
+
+    try {
+      const res = await entry.client.chat.completions.create(body);
+      entry.lastUsedAt = now();
+      entry.lastError = null;
+      entry.ok++;
+      cursor = (cursor + attempt + 1) % pool.length;
+      return res;
+    } catch (err) {
+      entry.lastUsedAt = now();
+      entry.lastError = err?.message || String(err);
+      entry.fail++;
+      lastErr = err;
+
+      if (!isWorthRetrying(err)) throw err;
+      if (isRateLimit(err)) {
+        entry.cooldownUntil = now() + cooldownFor(err);
+        console.warn(`[AI] Key "${entry.name}" kena 429, diistirahatkan sampai ${new Date(entry.cooldownUntil).toISOString()}.`);
+      }
+    }
+  }
+
+  // Semua key habis atau sedang istirahat.
+  if (lastErr) throw lastErr;
+  const soonest = Math.min(...pool.map((e) => e.cooldownUntil));
+  const waitSec = Math.max(0, Math.ceil((soonest - Date.now()) / 1000));
+  const err = new Error(`Semua ${pool.length} API key sedang kena rate limit. Coba lagi dalam ${waitSec} detik.`);
+  err.status = 429;
+  throw err;
+}
+
+// Bentuknya sengaja dibuat sama dengan client OpenAI supaya pemanggil lama
+// (mb01, nugas, sports-reminder, webhook) tidak perlu diubah cara pakainya.
+export const openai = {
+  chat: { completions: { create: createCompletion } }
+};
+
+export function getKeyPoolStatus() {
+  const now = Date.now();
+  return {
+    baseURL: ENV.AI_BASE_URL,
+    total: pool.length,
+    nextIndex: pool.length ? cursor % pool.length : 0,
+    keys: pool.map((e, i) => {
+      const total = e.ok + e.fail;
+      return {
+        index: i,
+        name: e.name,
+        rateLimited: e.cooldownUntil > now,
+        cooldownUntil: e.cooldownUntil,
+        lastUsedAt: e.lastUsedAt,
+        lastError: e.lastError,
+        ok: e.ok,
+        fail: e.fail,
+        successRate: total === 0 ? 100 : (e.ok / total) * 100
+      };
+    })
+  };
+}

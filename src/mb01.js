@@ -1,18 +1,15 @@
 import fs from 'fs';
 import path from 'path';
 import { EmbedBuilder } from 'discord.js';
-import OpenAI from 'openai';
 import { MB01_TOOLS_DECLARATION, executeMB01Tool } from './discord-tools.js';
-import { ENV } from './env.js';
+import { openai } from './ai.js';
 
 const HISTORY_FETCH_LIMIT = 80;
 const MAX_TOOL_ITERATIONS = 8;
 
 // Create OpenAI client pointing to n9router
-export const openai = new OpenAI({
-  apiKey: ENV.N9ROUTER_KEY,
-  baseURL: ENV.N9ROUTER_URL
-});
+// Di-ekspor ulang supaya modul lama yang mengimpor openai dari sini tetap jalan.
+export { openai };
 
 export function buildMB01WelcomeEmbed({ user, avatarUrl }) {
   return new EmbedBuilder()

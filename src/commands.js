@@ -5,7 +5,7 @@ export const COMMANDS = [
 
   new SlashCommandBuilder()
     .setName('keys')
-    .setDescription('Cek status riil 5 API Key n9router (Stand Pool)'),
+    .setDescription('Cek status 5 API Key Gemini (Stand Pool)'),
 
   new SlashCommandBuilder()
     .setName('standup')
