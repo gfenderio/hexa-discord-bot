@@ -8,8 +8,8 @@ const app = express();
 app.use(bodyParser.json());
 
 const openai = new OpenAI({
-  baseURL: 'http://68.183.176.67:20128/v1',
-  apiKey: 'N9ROUTER-AI-KEY-sk-12345'
+  baseURL: ENV.N9ROUTER_URL,
+  apiKey: ENV.N9ROUTER_KEY
 });
 
 export function startWebhookServer(discordClient) {

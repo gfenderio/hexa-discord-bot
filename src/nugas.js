@@ -3,14 +3,16 @@ import OpenAI from 'openai';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { ENV } from './env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
 const HISTORY_FETCH_LIMIT = 40;
 
 const openai = new OpenAI({
-  apiKey: "sk-router-dummy",
-  baseURL: "http://localhost:20128/v1"
+  apiKey: ENV.N9ROUTER_KEY,
+  baseURL: ENV.N9ROUTER_URL
 });
 
 export function buildNugasWelcomeEmbed({ user, avatarUrl }) {

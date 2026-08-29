@@ -3,14 +3,15 @@ import path from 'path';
 import { EmbedBuilder } from 'discord.js';
 import OpenAI from 'openai';
 import { MB01_TOOLS_DECLARATION, executeMB01Tool } from './discord-tools.js';
+import { ENV } from './env.js';
 
 const HISTORY_FETCH_LIMIT = 80;
 const MAX_TOOL_ITERATIONS = 8;
 
 // Create OpenAI client pointing to n9router
 export const openai = new OpenAI({
-  apiKey: "sk-router-dummy", // n9router defaults don't require an API key for localhost
-  baseURL: "http://localhost:20128/v1"
+  apiKey: ENV.N9ROUTER_KEY,
+  baseURL: ENV.N9ROUTER_URL
 });
 
 export function buildMB01WelcomeEmbed({ user, avatarUrl }) {

@@ -40,14 +40,17 @@ const client = new Client({
   ]
 });
 
+// Web server dinyalakan duluan, sebelum login Discord. Heroku membunuh dyno web
+// yang belum membuka $PORT dalam 60 detik (R10 Boot timeout), dan login Discord
+// bisa lebih lambat dari itu. Handler-nya baru menyentuh client saat ada request.
+import('./webhook.js').then(module => {
+  module.startWebhookServer(client);
+}).catch(err => console.error('Failed to load webhook server:', err));
+
 client.once(Events.ClientReady, (readyClient) => {
   console.log(`Ready! Logged in as ${readyClient.user.tag}`);
   startStandupScheduler(readyClient);
   startSportsReminder(readyClient);
-  
-  import('./webhook.js').then(module => {
-    module.startWebhookServer(readyClient);
-  }).catch(err => console.error('Failed to load webhook server:', err));
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
