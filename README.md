@@ -4,16 +4,13 @@ Bot Discord internal untuk produktivitas tim & "markas" startup di server Discor
 
 ### Slash commands
 - `/ping` — cek status & latency bot
-- `/keys` — buka dashboard n9router (manajemen & kuota API key)
+- `/keys` — status kolam 5 API key Gemini (round-robin & rate limit)
 - `/standup post` — isi daily standup via form (modal + embed)
 - `/mb01 [model]` — panggil AI Assistant (membuat thread; `lite`/`pro`)
 - `/play lagu:"judul atau link"` — putar musik YouTube (panel Hexa Sounddeck)
-- `/task add nama:"..." [urgency]` — tambah tugas ke Notion Tracker
-- `/task list` — lihat tugas yang belum selesai (urut prioritas High → Medium → Low)
 
 ### Fitur lain
-- **AI Assistant (mb01):** chat di dalam thread, mengingat percakapan, bisa kelola server Discord & file via tool. Routing AI lewat **n9router** (`http://localhost:20128`). Ketik `stop` untuk menutup sesi. Butuh **Message Content Intent** + `ENABLE_MESSAGE_CONTENT=1` untuk mode chat tanpa command.
-- **Auto standup:** rekap tugas Notion otomatis tiap hari kerja jam 09:00 (Asia/Jakarta).
+- **AI Assistant (mb01):** chat di dalam thread, mengingat percakapan, bisa kelola server Discord & file via tool. Request AI menembak langsung ke Gemini, dengan 5 API key yang dipakai bergantian (lihat `src/ai.js`). Ketik `stop` untuk menutup sesi. Butuh **Message Content Intent** + `ENABLE_MESSAGE_CONTENT=1` untuk mode chat tanpa command.
 - **Musik:** join voice lalu `/play`. Butuh **FFmpeg** (sudah via `ffmpeg-static`).
 
 ### Setup lokal
@@ -24,9 +21,7 @@ DISCORD_TOKEN=...
 DISCORD_CLIENT_ID=...
 GUILD_ID=...
 ENABLE_MESSAGE_CONTENT=0
-NOTION_TOKEN=ntn_...
-NOTION_DATABASE_ID=...
-NOTION_STANDUP_CHANNEL_ID=...   # opsional
+GEMINI_API_KEYS=key1,key2,key3,key4,key5
 ```
 
 2. Install & jalankan:
@@ -38,13 +33,21 @@ npm run register:commands  # daftar slash command ke guild
 npm run dev                # jalankan (watch mode)
 ```
 
-### Deploy (VPS)
-Bot dijalankan di VPS via **PM2** (proses `stzn-bot`), berdampingan dengan `n9router`.
+### Deploy (Heroku)
 
-Deploy **otomatis**: cron di VPS mengecek `origin/main` tiap menit; jika ada update, otomatis `git pull` → `pm2 restart` → register ulang command bila `src/commands.js` berubah. Cukup `git push` ke `main`, perubahan terdeploy dalam ~1 menit. Log: `/root/hexa-deploy.log`.
+Bot jalan sebagai dyno **web** (lihat `Procfile`). Dyno web wajib membuka `$PORT`
+dalam 60 detik, jadi `src/index.js` menyalakan web server dulu, baru login Discord.
 
-Manual (kalau perlu):
+1. Isi Config Vars di Heroku sesuai daftar env di atas.
+2. Push ke `main` — kalau auto-deploy dari GitHub aktif, build jalan sendiri.
+3. Daftar ulang slash command kalau `src/commands.js` berubah:
 
 ```bash
-cd /root/hexa-discord-bot && git pull --ff-only origin main && pm2 restart stzn-bot
+heroku run npm run register:commands -a <nama-app>
 ```
+
+URL app juga jadi endpoint webhook GitHub: `https://<nama-app>.herokuapp.com/github-webhook`.
+
+Catatan: filesystem Heroku sementara, jadi `.data/db.json` hilang tiap dyno restart
+(sekitar sekali sehari). Yang ikut hilang: metadata thread mb01 dan watermark
+sports-reminder.

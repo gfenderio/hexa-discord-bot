@@ -263,38 +263,6 @@ export const MB01_TOOLS_DECLARATION = [
   {
     type: 'function',
     function: {
-      name: 'create_notion_page',
-      description: 'Membuat halaman Notion baru dengan konten terstruktur (Markdown ringan didukung).',
-      parameters: {
-        type: 'object',
-        properties: {
-          title: { type: 'string', description: 'Judul halaman' },
-          content: { type: 'string', description: 'Isi teks halaman (gunakan double newline untuk paragraf baru, dan ``` bahasa untuk kode)' }
-        },
-        required: ['title', 'content'],
-        additionalProperties: false
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'update_notion_task',
-      description: 'Mengubah status dari sebuah task di Notion.',
-      parameters: {
-        type: 'object',
-        properties: {
-          taskId: { type: 'string', description: 'ID unik task' },
-          status: { type: 'string', description: 'Status baru (To-Do, Doing, Done)' }
-        },
-        required: ['taskId', 'status'],
-        additionalProperties: false
-      }
-    }
-  },
-  {
-    type: 'function',
-    function: {
       name: 'get_youtube_transcript',
       description: 'Mengambil transkrip teks/subtitle otomatis dari video YouTube. Gunakan ini untuk merangkum atau menganalisis isi video YouTube.',
       parameters: {
@@ -586,26 +554,6 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
           $('script, style, nav, footer, header, aside, noscript, svg').remove();
           const text = $('body').text().replace(/\s+/g, ' ').trim();
           return { success: true, text: text.slice(0, 8000) + (text.length > 8000 ? '...(terpotong)' : '') };
-        } catch (e) {
-          return { error: e.message };
-        }
-      }
-
-      case 'create_notion_page': {
-        try {
-          const { createNotionPage } = await import('./notion.js');
-          const res = await createNotionPage(args.title, args.content);
-          return { success: true, url: res.url };
-        } catch (e) {
-          return { error: e.message };
-        }
-      }
-
-      case 'update_notion_task': {
-        try {
-          const { updateNotionTaskStatus } = await import('./notion.js');
-          const res = await updateNotionTaskStatus(args.taskId, args.status);
-          return { success: true, message: `Task diubah ke status ${args.status}` };
         } catch (e) {
           return { error: e.message };
         }

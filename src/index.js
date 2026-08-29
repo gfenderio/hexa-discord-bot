@@ -20,12 +20,10 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const sodium = require('libsodium-wrappers');
 import { ENV } from './env.js';
-import { startStandupScheduler } from './schedulers/standup.js';
 import { withDb } from './storage.js';
 import { buildMB01WelcomeEmbed, handleMB01Message } from './mb01.js';
 import { startSportsReminder } from './sports-reminder.js';
 import { handleMusicButton, handlePlayCommand } from './music/handlers.js';
-import { addNotionTask, getPendingTasks } from './notion.js';
 
 const enableMessageContent = String(process.env.ENABLE_MESSAGE_CONTENT ?? '')
   .trim()
@@ -49,7 +47,6 @@ import('./webhook.js').then(module => {
 
 client.once(Events.ClientReady, (readyClient) => {
   console.log(`Ready! Logged in as ${readyClient.user.tag}`);
-  startStandupScheduler(readyClient);
   startSportsReminder(readyClient);
 });
 
@@ -133,24 +130,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
     } catch (e) {
       console.error(e);
       await interaction.editReply({ content: 'Gagal meregenerate gambar.' });
-    }
-    return;
-  }
-
-  if (interaction.isButton() && interaction.customId.startsWith('task_done:')) {
-    try {
-      await interaction.deferReply();
-      const taskId = interaction.customId.split(':')[1];
-      const { updateNotionTaskStatus } = await import('./notion.js');
-      await updateNotionTaskStatus(taskId, 'Done');
-      await interaction.editReply({ content: `✅ Task berhasil ditandai selesai!` });
-      // Remove the button from the original message if possible
-      try {
-        await interaction.message.edit({ components: [] });
-      } catch (err) {}
-    } catch (e) {
-      console.error(e);
-      await interaction.editReply({ content: 'Gagal menyelesaikan task.' });
     }
     return;
   }
@@ -348,49 +327,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    if (interaction.commandName === 'task') {
-      await interaction.deferReply();
-      const sub = interaction.options.getSubcommand();
-      
-      if (sub === 'add') {
-        const name = interaction.options.getString('nama');
-        const urgency = interaction.options.getString('urgency') || 'Medium';
-        await addNotionTask(name, urgency);
-        await interaction.editReply(`✅ Tugas **${name}** [${urgency}] ditambahkan ke Notion Tracker!`);
-      } else if (sub === 'list') {
-        const tasks = await getPendingTasks();
-        if (!tasks.length) {
-          await interaction.editReply('🎉 Tidak ada tugas yang tertunda. Kerja bagus!');
-        } else {
-          const list = tasks.map(t => {
-            const title = t.properties['Task Name'].title[0]?.plain_text || 'Untitled';
-            const urgency = t.properties['Urgency'].select?.name || 'Low';
-            const status = t.properties['Status'].status?.name || 'To-Do';
-            const emoji = urgency === 'High' ? '🔴' : (urgency === 'Medium' ? '🟡' : '🟢');
-            return `${emoji} **${title}** (${status})`;
-          }).join('\n');
-          
-          const components = [];
-          if (tasks.length > 0) {
-            const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = await import('discord.js');
-            const row = new ActionRowBuilder();
-            for (let i = 0; i < Math.min(tasks.length, 5); i++) {
-              const t = tasks[i];
-              row.addComponents(
-                new ButtonBuilder()
-                  .setCustomId(`task_done:${t.id}`)
-                  .setLabel(`✅ Selesai #${i+1}`)
-                  .setStyle(ButtonStyle.Success)
-              );
-            }
-            components.push(row);
-          }
-          await interaction.editReply({ content: `📋 **Daftar Tugas Hexa:**\n${list}`, components });
-        }
-      }
-      return;
-    }
-
     if (interaction.commandName === 'record') {
       await interaction.deferReply();
       const action = interaction.options.getString('action');
@@ -402,7 +338,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         }
         await interaction.editReply(`🎙️ **Merekam Meeting dimulai** di <#${member.voice.channelId}>.\n*(Catatan: Fitur Voice-to-Text membutuhkan dependensi Audio Mixer (PCM Muxing) yang berat untuk RAM VPS 1GB. Saat ini fitur berjalan dalam mode Experimental/Mock).*`);
       } else {
-        await interaction.editReply(`✅ **Rekaman Selesai.**\nSedang memproses notulensi... (Mocking AI Transcript)\n\n📝 **Notulensi Meeting (Simulasi):**\n- Tim sepakat untuk menggunakan struktur DB baru di Notion.\n- Deployment fitur Webhook akan dilakukan malam ini.\n- Tidak ada blocker utama sejauh ini.`);
+        await interaction.editReply(`✅ **Rekaman Selesai.**\nSedang memproses notulensi... (Mocking AI Transcript)\n\n📝 **Notulensi Meeting (Simulasi):**\n- Tim sepakat untuk menggunakan struktur DB baru.\n- Deployment fitur Webhook akan dilakukan malam ini.\n- Tidak ada blocker utama sejauh ini.`);
       }
       return;
     }
