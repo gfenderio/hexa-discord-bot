@@ -249,6 +249,37 @@ export const MB01_TOOLS_DECLARATION = [
         additionalProperties: false
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'remember_fact',
+      description: 'Simpan fakta, preferensi, atau catatan penting ke memori jangka panjang bot agar diingat lintas channel & setelah restart.',
+      parameters: {
+        type: 'object',
+        properties: {
+          fact: { type: 'string', description: 'Fakta singkat dan jelas yang perlu diingat (maks 250 karakter)' },
+          category: { type: 'string', description: 'Kategori opsional (misal: preferensi, proyek, pribadi, catatan)' }
+        },
+        required: ['fact'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'forget_fact',
+      description: 'Hapus satu atau lebih catatan dari memori jangka panjang berdasarkan ID atau kata kunci.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'ID memori (misal: "3") atau kata kunci yang cocok dengan isi memori' }
+        },
+        required: ['query'],
+        additionalProperties: false
+      }
+    }
   }
 ];
 
@@ -257,7 +288,9 @@ const MENTION_TOOL_NAMES = new Set([
   'read_url',
   'get_youtube_transcript',
   'generate_image',
-  'get_sports_standings'
+  'get_sports_standings',
+  'remember_fact',
+  'forget_fact'
 ]);
 
 export const MENTION_TOOLS_DECLARATION = MB01_TOOLS_DECLARATION.filter((t) =>
@@ -618,6 +651,49 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
         } catch (e) {
           return { error: `Gagal mengambil klasemen ${key}: ${e.message}` };
         }
+      }
+
+      case 'remember_fact': {
+        const fact = String(args.fact || '').trim().slice(0, 250);
+        if (!fact) return { error: 'Fakta tidak boleh kosong.' };
+        const category = String(args.category || 'umum').trim().slice(0, 30) || 'umum';
+        let saved = null;
+        withDb((db) => {
+          db.memories ??= [];
+          const exists = db.memories.find((m) => m.fact.toLowerCase() === fact.toLowerCase());
+          if (exists) {
+            saved = exists;
+            return db;
+          }
+          const nextId = db.memories.reduce((max, m) => Math.max(max, Number(m.id) || 0), 0) + 1;
+          saved = { id: nextId, fact, category, createdAt: new Date().toISOString() };
+          db.memories.push(saved);
+          // Batasi 50 memori terbaru agar prompt tetap ringan
+          if (db.memories.length > 50) db.memories = db.memories.slice(-50);
+          return db;
+        });
+        return { success: true, memory: saved };
+      }
+
+      case 'forget_fact': {
+        const q = String(args.query || '').trim().toLowerCase();
+        if (!q) return { error: 'Kata kunci atau ID tidak boleh kosong.' };
+        let removed = [];
+        withDb((db) => {
+          const prev = Array.isArray(db.memories) ? db.memories : [];
+          const kept = [];
+          for (const m of prev) {
+            const matchId = String(m.id) === q;
+            const matchText = String(m.fact || '').toLowerCase().includes(q);
+            if (matchId || matchText) removed.push(m);
+            else kept.push(m);
+          }
+          db.memories = kept;
+          return db;
+        });
+        return removed.length > 0
+          ? { success: true, removedCount: removed.length, removed }
+          : { success: false, message: `Tidak ada memori yang cocok dengan "${args.query}".` };
       }
 
       default:

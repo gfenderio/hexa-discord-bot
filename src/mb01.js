@@ -9,6 +9,7 @@ import {
 } from './discord-tools.js';
 import { openai } from './ai.js';
 import { scrub } from './redact.js';
+import { readDb } from './storage.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -119,6 +120,8 @@ const PROMISE_RE = /\b(nanti|ntar|nnti|segera)\s+(saya|aku|gw|gue|ku)?\s*(kabari
 
 const STEP_LABELS = {
   get_sports_standings: 'cek klasemen',
+  remember_fact: 'simpan memori',
+  forget_fact: 'hapus memori',
   search_web: 'cari di web',
   read_url: 'baca halaman',
   get_youtube_transcript: 'baca transkrip YouTube',
@@ -199,6 +202,13 @@ export async function handleMB01Message({
     const needsFullContext = !isMention || SERVER_OR_CODE_RE.test(messageText || '');
     const toolsToUse = needsFullContext ? MB01_TOOLS_DECLARATION : MENTION_TOOLS_DECLARATION;
 
+    const memories = Array.isArray(readDb().memories) ? readDb().memories : [];
+    const memoryBlock =
+      memories.length > 0
+        ? `\n\nMemori jangka panjang tentang user (gunakan sebagai konteks relevan):\n` +
+          memories.map((m) => `- [#${m.id}|${m.category || 'umum'}] ${m.fact}`).join('\n')
+        : '';
+
     const history = [];
 
     history.push({
@@ -208,8 +218,9 @@ Aturan kerja:
 - Jangan menarasikan pemakaian tool ("sebentar saya cek dulu..."); langsung jalankan tool dan berikan hasil akhirnya.
 - Jangan menjanjikan tindak lanjut ("nanti saya kabari", "lagi saya telusuri"): selesaikan di giliran ini juga.
 - Jangan mengarang angka, jadwal, atau fakta. Untuk klasemen bola/F1 real-time, selalu gunakan tool \`get_sports_standings\` (tampilkan rapi dalam blok kode monospace agar sejajar di Discord).
+- Jika user meminta mengingat/melupakan sesuatu atau menyebut preferensi/fakta penting jangka panjang, gunakan tool \`remember_fact\` / \`forget_fact\`.
 - Efisien memakai tool: jangan ulang \`search_web\` lebih dari 2 kali untuk pertanyaan sama.
-- Batasi jawaban agar rapi dan pas di Discord (≤1800 karakter bila memungkinkan).${needsFullContext && cachedSkills ? `\n\n${cachedSkills}` : ''}`
+- Batasi jawaban agar rapi dan pas di Discord (≤1800 karakter bila memungkinkan).${memoryBlock}${needsFullContext && cachedSkills ? `\n\n${cachedSkills}` : ''}`
     });
 
     const recentImgCutoff = Math.max(0, sorted.length - 3);

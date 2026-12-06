@@ -15,7 +15,7 @@ import {
   TextInputStyle
 } from 'discord.js';
 import { ENV } from './env.js';
-import { withDb } from './storage.js';
+import { initStorage, withDb } from './storage.js';
 import { buildMB01WelcomeEmbed, handleMB01Message } from './mb01.js';
 import { startSportsReminder } from './sports-reminder.js';
 
@@ -411,6 +411,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
+await initStorage();
 client.login(ENV.DISCORD_TOKEN);
 
 client.on(Events.MessageCreate, async (message) => {

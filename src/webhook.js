@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { EmbedBuilder } from 'discord.js';
 import { openai } from './ai.js';
+import { storageStatus } from './storage.js';
 
 const app = express();
 app.use(
@@ -28,6 +29,7 @@ export function startWebhookServer(discordClient) {
     res.status(200).json({
       status: 'ok',
       botReady: Boolean(discordClient?.isReady?.()),
+      storage: storageStatus(),
       uptimeSec: Math.floor(process.uptime())
     });
   };
