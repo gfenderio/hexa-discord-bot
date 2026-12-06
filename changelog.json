@@ -1,9 +1,9 @@
 {
-  "id": "2026-12-06-10",
-  "title": "Fix get_server_info & Tambah Rename Channel Massal (Khusus Owner)",
+  "id": "2026-12-06-11",
+  "title": "Rich Changelog, #bot-logs Privat & Smart Purge Protection",
   "items": [
-    "Memperbaiki bug `get_server_info` yang gagal membaca daftar channel jika ada channel `null` dari Discord API, sekaligus menyertakan `parentName` (nama kategori).",
-    "Menambahkan tool khusus Owner: `rename_channel`, **`rename_channels_bulk`** (ubah nama banyak channel & kategori sekaligus dalam 1 perintah), dan `delete_channel`.",
-    "Menghapus slash command `/standup` yang sudah tidak digunakan."
+    "`purge_messages` sekarang **melindungi pesan embed (`keepEmbeds: true`) dan pesan pinned (`keepPinned: true`) secara default**, jadi pengumuman & changelog tidak akan pernah ikut terhapus secara tidak sengaja.",
+    "Channel `#bot-logs` otomatis dikunci **privat khusus Owner & Moody Blues** agar bebas spam.",
+    "Upgrade tampilan pengumuman **What's New** menjadi **Rich Changelog Embed** lengkap dengan badge Release ID, Storage, dan Status."
   ]
 }

@@ -1,16 +1,19 @@
-// Channel ops/status bot: mengumumkan "What's New" dari changelog.json tiap deploy baru
-// dan mengirim alert error runtime (dengan rate-limit + redaction agar tidak spam/bocor rahasia).
+// Channel ops/status bot (#bot-logs):
+// - Mengunci channel privat khusus Owner + Bot saja
+// - Mengumumkan rich embed "What's New" dari changelog.json tiap deploy baru
+// - Mengirim alert error runtime (dengan rate-limit + redaction agar tidak spam/bocor rahasia)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EmbedBuilder } from 'discord.js';
-import { readDb, withDb } from './storage.js';
+import { EmbedBuilder, PermissionFlagsBits } from 'discord.js';
+import { readDb, storageStatus, withDb } from './storage.js';
 import { scrub } from './redact.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const OPS_CHANNEL_ID = (process.env.OPS_CHANNEL_ID || '1510963420034367650').trim();
+const OWNER_ID = process.env.OWNER_ID || '419213146209779713';
 const ERROR_COOLDOWN_MS = 60_000;
 
 let botClient = null;
@@ -20,14 +23,83 @@ export function initOpsLog(client) {
   botClient = client;
 }
 
-async function getOpsChannel() {
-  if (!botClient?.isReady?.() || !OPS_CHANNEL_ID) return null;
+export async function getOpsChannel(clientOverride = null) {
+  const c = clientOverride || botClient;
+  if (!c?.isReady?.() || !OPS_CHANNEL_ID) return null;
   try {
-    const ch = botClient.channels.cache.get(OPS_CHANNEL_ID) || (await botClient.channels.fetch(OPS_CHANNEL_ID));
+    const ch = c.channels.cache.get(OPS_CHANNEL_ID) || (await c.channels.fetch(OPS_CHANNEL_ID));
     return ch && 'send' in ch ? ch : null;
   } catch (err) {
     console.error('[OpsLog] Gagal fetch channel ops:', err.message);
     return null;
+  }
+}
+
+export function buildChangelogEmbed(data, clientOverride = null) {
+  const c = clientOverride || botClient;
+  const botAvatar = c?.user?.displayAvatarURL?.({ size: 128 });
+  const bullets = (data.items || []).map((item) => `▸ ${item}`).join('\n').slice(0, 1024);
+
+  const embed = new EmbedBuilder()
+    .setColor(0x5865F2)
+    .setAuthor({
+      name: 'Moody Blues · Release Notes',
+      ...(botAvatar ? { iconURL: botAvatar } : {})
+    })
+    .setTitle(`🚀 ${data.title || 'Moody Blues Update'}`)
+    .addFields(
+      { name: '✨ Perubahan', value: bullets || '▸ Pembaruan sistem.', inline: false },
+      { name: '🏷️ Release', value: `\`${data.id}\``, inline: true },
+      { name: '💾 Storage', value: `\`${storageStatus()}\``, inline: true },
+      { name: '⚡ Status', value: '`Online · Heroku`', inline: true }
+    )
+    .setFooter({ text: `Moody Blues Changelog • #bot-logs` })
+    .setTimestamp(data.timestamp ? new Date(data.timestamp) : new Date());
+
+  return embed;
+}
+
+/**
+ * Kunci #bot-logs agar privat hanya bisa dilihat & diakses oleh Owner dan Bot sendiri.
+ */
+export async function ensureOpsChannelPrivate(clientOverride = null) {
+  const c = clientOverride || botClient;
+  const ch = await getOpsChannel(c);
+  if (!ch || !ch.guild || !ch.permissionOverwrites) return false;
+  try {
+    await ch.permissionOverwrites.set(
+      [
+        {
+          id: ch.guild.roles.everyone.id,
+          deny: [PermissionFlagsBits.ViewChannel]
+        },
+        {
+          id: OWNER_ID,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.ManageMessages
+          ]
+        },
+        {
+          id: c.user.id,
+          allow: [
+            PermissionFlagsBits.ViewChannel,
+            PermissionFlagsBits.SendMessages,
+            PermissionFlagsBits.ReadMessageHistory,
+            PermissionFlagsBits.ManageMessages,
+            PermissionFlagsBits.EmbedLinks
+          ]
+        }
+      ],
+      'Lock #bot-logs to Owner and Moody Blues only'
+    );
+    console.log(`[OpsLog] Channel #${ch.name} dikunci privat (khusus Owner & Bot).`);
+    return true;
+  } catch (err) {
+    console.warn('[OpsLog] Gagal mengunci permission #bot-logs:', err.message);
+    return false;
   }
 }
 
@@ -44,14 +116,7 @@ export async function announceWhatsNew() {
     const ch = await getOpsChannel();
     if (!ch) return;
 
-    const bullets = data.items.map((item) => `• ${item}`).join('\n').slice(0, 3800);
-    const embed = new EmbedBuilder()
-      .setColor(0x57F287)
-      .setTitle(`🚀 What's New — ${data.title || 'Moody Blues Update'}`)
-      .setDescription(bullets)
-      .setFooter({ text: `Release ${data.id} • Moody Blues` })
-      .setTimestamp();
-
+    const embed = buildChangelogEmbed(data);
     await ch.send({ embeds: [embed] });
     withDb((d) => {
       d.lastAnnouncedRelease = data.id;

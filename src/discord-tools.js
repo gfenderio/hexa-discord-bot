@@ -252,11 +252,13 @@ export const MB01_TOOLS_DECLARATION = [
     type: 'function',
     function: {
       name: 'purge_messages',
-      description: 'Khusus Owner: hapus pesan/chat di channel saat ini (default 50, maks 100 pesan terakhir).',
+      description: 'Khusus Owner: hapus pesan/chat di channel saat ini (maks 100 pesan). Secara default melindungi pesan embed (seperti What\'s New/pengumuman) dan pesan yang di-pin agar tidak terhapus tidak sengaja.',
       parameters: {
         type: 'object',
         properties: {
-          count: { type: 'number', description: 'Jumlah pesan yang akan dihapus (1-100, default 50)' }
+          count: { type: 'number', description: 'Jumlah pesan yang diperiksa untuk dihapus (1-100, default 50)' },
+          keepEmbeds: { type: 'boolean', description: 'Pertahankan pesan yang berisi embed (default: true). Set false HANYA jika Owner eksplisit meminta menghapus embed juga.' },
+          keepPinned: { type: 'boolean', description: 'Pertahankan pesan yang di-pin (default: true).' }
         },
         additionalProperties: false
       }
@@ -724,12 +726,31 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
         if (!isOwner) return { error: 'Akses ditolak: hanya Owner yang dapat menghapus pesan.' };
         if (!thread || !('messages' in thread)) return { error: 'Channel tidak mendukung penghapusan pesan.' };
         const limit = Math.min(100, Math.max(1, Number(args.count) || 50));
+        const keepEmbeds = args.keepEmbeds !== false; // default: lindungi embed (What's New, dll)
+        const keepPinned = args.keepPinned !== false; // default: lindungi pesan pinned
+
         const fetched = await thread.messages.fetch({ limit });
-        if (fetched.size === 0) return { success: true, deleted: 0, message: 'Channel sudah kosong.' };
+        if (fetched.size === 0) return { success: true, deleted: 0, skipped: 0, message: 'Channel sudah kosong.' };
+
+        const deletable = fetched.filter((m) => {
+          if (keepPinned && m.pinned) return false;
+          if (keepEmbeds && m.embeds && m.embeds.length > 0) return false;
+          return true;
+        });
+        const skipped = fetched.size - deletable.size;
+
+        if (deletable.size === 0) {
+          return {
+            success: true,
+            deleted: 0,
+            skipped,
+            message: `Tidak ada pesan yang dihapus (${skipped} pesan embed/pinned dilindungi).`
+          };
+        }
 
         const twoWeeksAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
-        const recent = fetched.filter((m) => m.createdTimestamp > twoWeeksAgo);
-        const older = fetched.filter((m) => m.createdTimestamp <= twoWeeksAgo);
+        const recent = deletable.filter((m) => m.createdTimestamp > twoWeeksAgo);
+        const older = deletable.filter((m) => m.createdTimestamp <= twoWeeksAgo);
 
         let deletedCount = 0;
         if (recent.size > 0 && typeof thread.bulkDelete === 'function') {
@@ -743,7 +764,12 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
             deletedCount += 1;
           } catch { /* abaikan pesan yang gagal dihapus */ }
         }
-        return { success: true, deleted: deletedCount, message: `${deletedCount} pesan berhasil dihapus.` };
+        return {
+          success: true,
+          deleted: deletedCount,
+          skipped,
+          message: `${deletedCount} pesan dihapus (${skipped} pesan embed/pinned dipertahankan).`
+        };
       }
 
       case 'get_api_pool_status': {

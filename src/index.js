@@ -16,7 +16,7 @@ import { initStorage, withDb } from './storage.js';
 import { buildMB01WelcomeEmbed, handleMB01Message } from './mb01.js';
 import { startSportsReminder } from './sports-reminder.js';
 import { startPersonalReminders } from './reminders.js';
-import { announceWhatsNew, initOpsLog, reportError } from './ops-log.js';
+import { announceWhatsNew, ensureOpsChannelPrivate, initOpsLog, reportError } from './ops-log.js';
 import { scrub } from './redact.js';
 import {
   GUEST_LIMIT_CONFIG,
@@ -61,11 +61,12 @@ import('./webhook.js').then(module => {
   module.startWebhookServer(client);
 }).catch(err => console.error('Failed to load webhook server:', err));
 
-client.once(Events.ClientReady, (readyClient) => {
+client.once(Events.ClientReady, async (readyClient) => {
   console.log(`Ready! Logged in as ${readyClient.user.tag}`);
   startSportsReminder(readyClient);
   startPersonalReminders(readyClient);
-  announceWhatsNew().catch(() => {});
+  await ensureOpsChannelPrivate(readyClient);
+  await announceWhatsNew();
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
