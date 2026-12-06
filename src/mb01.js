@@ -10,6 +10,7 @@ import {
 import { openai } from './ai.js';
 import { scrub } from './redact.js';
 import { readDb } from './storage.js';
+import { reportError } from './ops-log.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -120,8 +121,13 @@ const PROMISE_RE = /\b(nanti|ntar|nnti|segera)\s+(saya|aku|gw|gue|ku)?\s*(kabari
 
 const STEP_LABELS = {
   get_sports_standings: 'cek klasemen',
+  get_sports_schedule: 'cek jadwal olahraga',
   remember_fact: 'simpan memori',
   forget_fact: 'hapus memori',
+  add_reminder: 'pasang reminder',
+  list_reminders: 'cek daftar reminder',
+  delete_reminder: 'hapus reminder',
+  get_calendar_events: 'cek Google Calendar',
   search_web: 'cari di web',
   read_url: 'baca halaman',
   get_youtube_transcript: 'baca transkrip YouTube',
@@ -217,7 +223,8 @@ export async function handleMB01Message({
 Aturan kerja:
 - Jangan menarasikan pemakaian tool ("sebentar saya cek dulu..."); langsung jalankan tool dan berikan hasil akhirnya.
 - Jangan menjanjikan tindak lanjut ("nanti saya kabari", "lagi saya telusuri"): selesaikan di giliran ini juga.
-- Jangan mengarang angka, jadwal, atau fakta. Untuk klasemen bola/F1 real-time, selalu gunakan tool \`get_sports_standings\` (tampilkan rapi dalam blok kode monospace agar sejajar di Discord).
+- Jangan mengarang angka, jadwal, atau fakta. Untuk klasemen bola/F1 gunakan \`get_sports_standings\`, untuk jadwal tanding F1/Moto3/Liverpool/Timnas gunakan \`get_sports_schedule\`.
+- Jika user meminta diingatkan pada waktu tertentu, gunakan \`add_reminder\` (selalu sertakan tautan Google Calendar dari hasil tool) dan \`list_reminders\` / \`delete_reminder\` / \`get_calendar_events\` sesuai kebutuhan.
 - Jika user meminta mengingat/melupakan sesuatu atau menyebut preferensi/fakta penting jangka panjang, gunakan tool \`remember_fact\` / \`forget_fact\`.
 - Efisien memakai tool: jangan ulang \`search_web\` lebih dari 2 kali untuk pertanyaan sama.
 - Batasi jawaban agar rapi dan pas di Discord (≤1800 karakter bila memungkinkan).${memoryBlock}${needsFullContext && cachedSkills ? `\n\n${cachedSkills}` : ''}`
@@ -445,6 +452,7 @@ Aturan kerja:
     await setReaction(reactTarget, '✅', '⏳');
   } catch (error) {
     console.error('❌ Error Moody Blues AI:', error);
+    reportError('MB01 AI', error).catch(() => {});
     await setReaction(reactTarget, '❌', '⏳');
     await thread.send(scrub(diagnoseError(error))).catch(() => {});
   }

@@ -13,7 +13,9 @@ const DEFAULT_DB = {
   standups: {},
   config: {},
   mb01Threads: {},
-  memories: []
+  memories: [],
+  personalReminders: [],
+  lastAnnouncedRelease: null
 };
 
 let pool = null;

@@ -10,6 +10,13 @@ import {
 import * as cheerio from 'cheerio';
 import { withDb } from './storage.js';
 import { getKeyPoolStatus } from './ai.js';
+import { fetchUpcomingSchedule } from './sports-sources.js';
+import {
+  addPersonalReminder,
+  deletePersonalReminder,
+  fetchGoogleCalendarEvents,
+  listPersonalReminders
+} from './reminders.js';
 
 export const MB01_TOOLS_DECLARATION = [
   {
@@ -280,6 +287,79 @@ export const MB01_TOOLS_DECLARATION = [
         additionalProperties: false
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_sports_schedule',
+      description: 'Ambil jadwal pertandingan/balapan mendatang (WIB) dari ESPN & MotoGP API untuk f1, moto3, liverpool, timnas, atau all.',
+      parameters: {
+        type: 'object',
+        properties: {
+          sport: { type: 'string', description: 'Pilihan: f1, moto3, liverpool, timnas, atau all (default: all)' }
+        },
+        required: ['sport'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'add_reminder',
+      description: 'Buat reminder pribadi persisten (tersimpan di Postgres) dan hasilkan tautan 1-klik Google Calendar.',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'Judul pengingat' },
+          time_iso: { type: 'string', description: 'Waktu ISO 8601 lengkap dengan offset WIB (+07:00), contoh: 2026-12-06T20:00:00+07:00' },
+          notes: { type: 'string', description: 'Catatan tambahan (opsional)' }
+        },
+        required: ['title', 'time_iso'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_reminders',
+      description: 'Lihat daftar semua reminder pribadi yang aktif.',
+      parameters: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_reminder',
+      description: 'Hapus reminder pribadi berdasarkan ID atau kata kunci judul.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'ID reminder atau kata kunci judul' }
+        },
+        required: ['query'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_calendar_events',
+      description: 'Baca agenda Google Calendar mendatang (jika GOOGLE_CALENDAR_ICAL_URL sudah diset di Heroku).',
+      parameters: {
+        type: 'object',
+        properties: {
+          days_ahead: { type: 'number', description: 'Jumlah hari ke depan (1-30, default 7)' }
+        },
+        additionalProperties: false
+      }
+    }
   }
 ];
 
@@ -289,8 +369,13 @@ const MENTION_TOOL_NAMES = new Set([
   'get_youtube_transcript',
   'generate_image',
   'get_sports_standings',
+  'get_sports_schedule',
   'remember_fact',
-  'forget_fact'
+  'forget_fact',
+  'add_reminder',
+  'list_reminders',
+  'delete_reminder',
+  'get_calendar_events'
 ]);
 
 export const MENTION_TOOLS_DECLARATION = MB01_TOOLS_DECLARATION.filter((t) =>
@@ -694,6 +779,53 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
         return removed.length > 0
           ? { success: true, removedCount: removed.length, removed }
           : { success: false, message: `Tidak ada memori yang cocok dengan "${args.query}".` };
+      }
+
+      case 'get_sports_schedule': {
+        const list = await fetchUpcomingSchedule(args.sport || 'all', 5);
+        return {
+          success: true,
+          sport: args.sport || 'all',
+          count: list.length,
+          events: list.length > 0 ? list : 'Belum ada jadwal mendatang yang tercatat untuk kategori ini.'
+        };
+      }
+
+      case 'add_reminder': {
+        const ms = Date.parse(args.time_iso);
+        if (isNaN(ms)) {
+          return { error: 'Format time_iso tidak valid. Gunakan ISO 8601 dengan +07:00, contoh: 2026-12-06T20:00:00+07:00' };
+        }
+        if (ms < Date.now() - 60_000) {
+          return { error: 'Waktu reminder sudah lewat. Gunakan waktu yang akan datang.' };
+        }
+        const saved = addPersonalReminder({
+          title: args.title,
+          timeMs: ms,
+          notes: args.notes || '',
+          channelId: thread?.id
+        });
+        return { success: true, reminder: saved };
+      }
+
+      case 'list_reminders': {
+        const list = listPersonalReminders();
+        return { success: true, count: list.length, reminders: list };
+      }
+
+      case 'delete_reminder': {
+        const removed = deletePersonalReminder(args.query);
+        return removed.length > 0
+          ? { success: true, removedCount: removed.length, removed }
+          : { success: false, message: `Tidak ada reminder yang cocok dengan "${args.query}".` };
+      }
+
+      case 'get_calendar_events': {
+        try {
+          return await fetchGoogleCalendarEvents(Number(args.days_ahead) || 7);
+        } catch (e) {
+          return { error: `Gagal membaca Google Calendar: ${e.message}` };
+        }
       }
 
       default:

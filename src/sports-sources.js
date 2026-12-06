@@ -141,3 +141,93 @@ export async function fetchSchedule(wibDate) {
   events.sort((a, b) => a.time - b.time);
   return { events, complete };
 }
+
+/**
+ * Ambil daftar jadwal mendatang (upcoming) untuk ditanyakan langsung lewat AI tool.
+ * sport: 'f1' | 'moto3' | 'liverpool' | 'timnas' | 'all'
+ */
+export async function fetchUpcomingSchedule(sport = 'all', limit = 5) {
+  const key = String(sport || 'all').toLowerCase().trim();
+  const now = Date.now();
+  const year = new Date().getUTCFullYear();
+  const fmt = (ms) =>
+    new Intl.DateTimeFormat('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }).format(new Date(ms)) + ' WIB';
+
+  const want = (name) => key === 'all' || key === name;
+  const jobs = [];
+
+  if (want('f1')) {
+    jobs.push(
+      getJson(`${ESPN}/racing/f1/scoreboard?dates=${year}`)
+        .then((data) =>
+          (data?.events ?? [])
+            .map((ev) => {
+              const rc = (ev?.competitions ?? []).find(
+                (c) => String(c?.type?.abbreviation ?? '').toLowerCase() === 'race'
+              );
+              const t = rc?.date ? Date.parse(rc.date) : NaN;
+              if (isNaN(t) || t < now - 3600_000) return null;
+              return { sport: 'F1', event: `F1 ${ev.name}`, time: t, timeWIB: fmt(t), source: ev?.links?.[0]?.href || '' };
+            })
+            .filter(Boolean)
+            .slice(0, limit)
+        )
+        .catch(() => [])
+    );
+  }
+
+  if (want('moto3')) {
+    jobs.push(
+      getJson(`${MOTOGP}/events?seasonYear=${year}`)
+        .then(async (events) => {
+          const gps = (Array.isArray(events) ? events : [])
+            .filter((e) => e?.kind === 'GP' && Date.parse(e.date_end) >= now)
+            .slice(0, Math.min(limit, 3));
+          const out = [];
+          for (const gp of gps) {
+            const det = await getJson(`${MOTOGP}/events/${gp.id}`).catch(() => null);
+            const b = (det?.broadcasts ?? []).find(
+              (x) => x?.kind === 'RACE' && /moto\s*3/i.test(x?.category?.name ?? '')
+            );
+            const t = b?.date_start ? Date.parse(b.date_start) : NaN;
+            if (!isNaN(t) && t >= now - 3600_000) {
+              out.push({ sport: 'Moto3', event: `Moto3 ${String(det.name ?? gp.name).trim()}`, time: t, timeWIB: fmt(t), source: 'https://www.motogp.com/en/calendar' });
+            }
+          }
+          return out;
+        })
+        .catch(() => [])
+    );
+  }
+
+  for (const team of TEAMS) {
+    const alias = team.sport === 'Liverpool' ? 'liverpool' : 'timnas';
+    if (want(alias) || (alias === 'timnas' && key.includes('indonesia'))) {
+      jobs.push(
+        getJson(`${ESPN}/soccer/all/teams/${team.id}/schedule?fixture=true`)
+          .then((data) =>
+            (data?.events ?? [])
+              .map((e) => {
+                const t = e?.date ? Date.parse(e.date) : NaN;
+                if (isNaN(t) || t < now - 3600_000) return null;
+                return { sport: team.sport, event: e.name || e.shortName, time: t, timeWIB: fmt(t), source: e?.links?.[0]?.href || '' };
+              })
+              .filter(Boolean)
+              .slice(0, limit)
+          )
+          .catch(() => [])
+      );
+    }
+  }
+
+  const results = (await Promise.all(jobs)).flat().sort((a, b) => a.time - b.time);
+  return results.slice(0, key === 'all' ? 10 : limit);
+}

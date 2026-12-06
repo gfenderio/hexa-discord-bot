@@ -27,18 +27,5 @@ export const COMMANDS = [
           { name: 'Pro — Gemini 3.1 Pro (Paid Key)', value: 'pro' }
         )
         .setRequired(false)
-    ),
-
-  new SlashCommandBuilder()
-    .setName('record')
-    .setDescription('Rekam meeting di Voice Channel saat ini untuk dibuatkan Notulensi oleh AI')
-    .addStringOption(o => 
-      o.setName('action')
-       .setDescription('Mulai atau Berhenti merekam')
-       .setRequired(true)
-       .addChoices(
-         { name: 'Mulai Rekam', value: 'start' },
-         { name: 'Berhenti & Buat Notulensi', value: 'stop' }
-       )
     )
 ];

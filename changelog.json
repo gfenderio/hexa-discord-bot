@@ -1,0 +1,11 @@
+{
+  "id": "2026-12-06-1",
+  "title": "Upgrade Memori Postgres, Reminder + Google Calendar, Jadwal Olahraga & Ops Log",
+  "items": [
+    "Channel ini sekarang otomatis menerima pengumuman **What's New** tiap bot update & alert error otomatis.",
+    "Reminder pribadi bebas lewat `@Moody Blues ingetin aku ...` (tersimpan di Heroku Postgres + tombol 1-klik tambah ke Google Calendar + opsional baca jadwal iCal Google Calendar).",
+    "Tool baru `get_sports_schedule`: tanya langsung jadwal tanding berikutnya untuk F1, Moto3, Liverpool, dan Timnas Indonesia.",
+    "Tool `get_sports_standings`: full klasemen real-time EPL, UCL, La Liga, Serie A, Bundesliga, Ligue 1, Liga 1, dan F1.",
+    "Long-term memory persisten di Heroku Postgres (`remember_fact` / `forget_fact`), reaksi `⏳` → `✅`, delayed status, dan penghapusan command mock `/record`."
+  ]
+}

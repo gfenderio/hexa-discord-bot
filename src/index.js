@@ -18,6 +18,8 @@ import { ENV } from './env.js';
 import { initStorage, withDb } from './storage.js';
 import { buildMB01WelcomeEmbed, handleMB01Message } from './mb01.js';
 import { startSportsReminder } from './sports-reminder.js';
+import { startPersonalReminders } from './reminders.js';
+import { announceWhatsNew, initOpsLog, reportError } from './ops-log.js';
 
 const OWNER_ID = process.env.OWNER_ID || '419213146209779713';
 
@@ -29,9 +31,20 @@ const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
-    GatewayIntentBits.GuildVoiceStates,
     ...(enableMessageContent ? [GatewayIntentBits.MessageContent] : [])
   ]
+});
+
+initOpsLog(client);
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Process] Unhandled Rejection:', reason);
+  reportError('Unhandled Rejection', reason).catch(() => {});
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Process] Uncaught Exception:', err);
+  reportError('Uncaught Exception', err).catch(() => {});
 });
 
 // Web server dinyalakan duluan, sebelum login Discord. Heroku membunuh dyno web
@@ -44,6 +57,8 @@ import('./webhook.js').then(module => {
 client.once(Events.ClientReady, (readyClient) => {
   console.log(`Ready! Logged in as ${readyClient.user.tag}`);
   startSportsReminder(readyClient);
+  startPersonalReminders(readyClient);
+  announceWhatsNew().catch(() => {});
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
@@ -299,22 +314,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
       );
 
       await interaction.showModal(modal);
-      return;
-    }
-
-    if (interaction.commandName === 'record') {
-      await interaction.deferReply();
-      const action = interaction.options.getString('action');
-      if (action === 'start') {
-        const member = interaction.member;
-        if (!member.voice.channel) {
-          await interaction.editReply('❌ Anda harus berada di dalam Voice Channel terlebih dahulu!');
-          return;
-        }
-        await interaction.editReply(`🎙️ **Merekam Meeting dimulai** di <#${member.voice.channelId}>.\n*(Catatan: Fitur Voice-to-Text membutuhkan dependensi Audio Mixer (PCM Muxing) yang berat untuk RAM VPS 1GB. Saat ini fitur berjalan dalam mode Experimental/Mock).*`);
-      } else {
-        await interaction.editReply(`✅ **Rekaman Selesai.**\nSedang memproses notulensi... (Mocking AI Transcript)\n\n📝 **Notulensi Meeting (Simulasi):**\n- Tim sepakat untuk menggunakan struktur DB baru.\n- Deployment fitur Webhook akan dilakukan malam ini.\n- Tidak ada blocker utama sejauh ini.`);
-      }
       return;
     }
 
