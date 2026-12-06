@@ -6,12 +6,12 @@ Bot Discord internal untuk produktivitas tim & "markas" startup di server Discor
 - `/ping` — cek status & latency bot
 - `/keys` — status kolam 5 API key Gemini (round-robin & rate limit)
 - `/standup post` — isi daily standup via form (modal + embed)
-- `/mb01 [model]` — panggil AI Assistant (membuat thread; `lite`/`pro`)
-- `/play lagu:"judul atau link"` — putar musik YouTube (panel Hexa Sounddeck)
+- `/mb01 [model]` — panggil AI Assistant (membuat thread; `flash`/`lite`/`pro`)
 
 ### Fitur lain
-- **AI Assistant (mb01):** chat di dalam thread, mengingat percakapan, bisa kelola server Discord & file via tool. Request AI menembak langsung ke Gemini, dengan 5 API key yang dipakai bergantian (lihat `src/ai.js`). Ketik `stop` untuk menutup sesi. Butuh **Message Content Intent** + `ENABLE_MESSAGE_CONTENT=1` untuk mode chat tanpa command.
-- **Musik:** join voice lalu `/play`. Butuh **FFmpeg** (sudah via `ffmpeg-static`).
+- **AI Assistant (mb01):** chat di dalam thread, mengingat percakapan, mendukung gambar & lampiran teks, serta tool manajemen server Discord, web search, baca URL, transkrip YouTube, dan generate gambar. Request AI menembak langsung ke Gemini dengan rotasi 5 API key (`src/ai.js`). Ketik `stop` untuk menutup sesi. Butuh **Message Content Intent** + `ENABLE_MESSAGE_CONTENT=1` untuk mode chat tanpa command.
+- **Sports Reminder:** jadwal F1, Moto3, Liverpool, dan Timnas Indonesia dari API terstruktur gratis (cek harian 00:15 WIB + startup), pengingat H-15 menit ke Discord.
+- **GitHub Webhook Auto Code Review:** endpoint `POST /github-webhook` dengan review otomatis oleh Gemini Pro (opsional verifikasi `GITHUB_WEBHOOK_SECRET`), serta healthcheck di `GET /health`.
 
 ### Setup lokal
 1. Buat `.env` (lihat `.env.example`):
@@ -45,6 +45,8 @@ dalam 60 detik, jadi `src/index.js` menyalakan web server dulu, baru login Disco
 ```bash
 heroku run npm run register:commands -a <nama-app>
 ```
+
+4. Cek status dyno & koneksi bot di `https://<nama-app>.herokuapp.com/health`.
 
 URL app juga jadi endpoint webhook GitHub: `https://<nama-app>.herokuapp.com/github-webhook`.
 

@@ -1,14 +1,16 @@
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { EmbedBuilder } from 'discord.js';
 import { MB01_TOOLS_DECLARATION, executeMB01Tool } from './discord-tools.js';
 import { openai } from './ai.js';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
 const HISTORY_FETCH_LIMIT = 80;
 const MAX_TOOL_ITERATIONS = 8;
 
-// Create OpenAI client pointing to n9router
-// Di-ekspor ulang supaya modul lama yang mengimpor openai dari sini tetap jalan.
 export { openai };
 
 export function buildMB01WelcomeEmbed({ user, avatarUrl }) {
@@ -27,7 +29,7 @@ export function buildMB01WelcomeEmbed({ user, avatarUrl }) {
       '📝 *Ketik **`stop`** jika tugas sudah selesai dan Anda ingin menutup sesi.*'
     ].join('\n'))
     .setAuthor(avatarUrl ? { name: user.username, iconURL: avatarUrl } : { name: user.username })
-    .setFooter({ text: 'AI Assistant via n9router' })
+    .setFooter({ text: 'AI Assistant • Moody Blues' })
     .setTimestamp();
 }
 
@@ -48,8 +50,8 @@ function discordizeMarkdown(text) {
 function diagnoseError(error) {
   const msg = error?.message ?? '';
   if (msg.includes('SAFETY') || msg.includes('safety')) return '⚠️ *Permintaan ditolak oleh safety filter.*';
-  if (msg.includes('429') || msg.includes('quota')) return '⏳ *Semua API key di router kena rate-limit atau kuota harian. Coba lagi nanti.*';
-  if (msg.includes('ECONNREFUSED')) return '🌐 *n9router sedang mati atau tidak bisa dihubungi di port 20128.*';
+  if (msg.includes('429') || msg.includes('quota')) return '⏳ *Semua API key Gemini sedang kena rate-limit atau kuota harian. Coba lagi nanti.*';
+  if (msg.includes('ECONNREFUSED')) return '🌐 *Gagal menghubungi endpoint AI (koneksi ditolak).*';
   const short = msg.slice(0, 200);
   return `❌ *Error: ${short || 'unknown'}*`;
 }
@@ -61,17 +63,20 @@ async function sendLongMessage(thread, text) {
   }
 }
 
-import { fileURLToPath } from 'url';
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const MODEL_ALIASES = {
+  lite: 'gemini-3.5-flash-lite',
+  flash: 'gemini-3.8-flash',
+  pro: 'gemini-3.1-pro-preview',
+  argon: 'gemini-4-argon'
+};
 
-export async function handleMB01Message({ thread, messageText, messageAttachments, aiModel = 'lite', topic = 'mb01' }) {
+export async function handleMB01Message({ thread, messageText, messageAttachments, aiModel = 'flash', topic = 'mb01' }) {
   try {
     await thread.sendTyping();
 
-    // Fetch history dynamically
+    // Fetch history dynamically (newest first; drop the triggering message since it's appended below)
     const messages = await thread.messages.fetch({ limit: HISTORY_FETCH_LIMIT });
-    if (messages.size > 0) messages.delete(messages.firstKey()); // skip welcome embed
+    if (messages.size > 0) messages.delete(messages.firstKey());
     const sorted = [...messages.values()].reverse();
 
     const history = [];
@@ -179,8 +184,7 @@ ${additionalSkills}`
       history.push({ role: 'user', content: currentContent });
     }
 
-    // Map `aiModel` string to n9router supported models if using shorthands, otherwise pass it directly
-    const modelToUse = aiModel === 'pro' ? 'gemini/gemini-2.5-pro' : (aiModel === 'lite' ? 'gemini/gemini-2.5-flash-lite' : aiModel);
+    const modelToUse = MODEL_ALIASES[aiModel] || aiModel;
 
     let typingInterval = null;
     try {

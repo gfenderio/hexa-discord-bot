@@ -102,7 +102,7 @@ async function createCompletion(params) {
 }
 
 // Bentuknya sengaja dibuat sama dengan client OpenAI supaya pemanggil lama
-// (mb01, nugas, sports-reminder, webhook) tidak perlu diubah cara pakainya.
+// (mb01, sports-reminder, webhook) tidak perlu diubah cara pakainya.
 export const openai = {
   chat: { completions: { create: createCompletion } }
 };

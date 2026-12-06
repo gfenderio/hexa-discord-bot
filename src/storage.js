@@ -10,7 +10,7 @@ function ensureDb() {
     fs.writeFileSync(
       dbPath,
       JSON.stringify(
-        { todos: {}, notes: {}, standups: {}, config: {}, nugasThreads: {}, mb01Threads: {} },
+        { todos: {}, notes: {}, standups: {}, config: {}, mb01Threads: {} },
         null,
         2
       ),

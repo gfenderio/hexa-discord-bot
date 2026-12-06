@@ -20,22 +20,13 @@ export const COMMANDS = [
     .addStringOption((o) =>
       o
         .setName('model')
-        .setDescription('Pilih model kecerdasan Stand (Default: Lite)')
+        .setDescription('Pilih model kecerdasan Stand (Default: Flash)')
         .addChoices(
-          { name: 'Lite (Lebih Cepat)', value: 'lite' },
-          { name: 'Pro (Lebih Cerdas)', value: 'pro' }
+          { name: 'Flash — Gemini 3.8 Flash (Cerdas & Gratis)', value: 'flash' },
+          { name: 'Lite — Gemini 3.5 Flash-Lite (Paling Cepat & Hemat)', value: 'lite' },
+          { name: 'Pro — Gemini 3.1 Pro (Paid Key)', value: 'pro' }
         )
         .setRequired(false)
-    ),
-
-  new SlashCommandBuilder()
-    .setName('play')
-    .setDescription('Putar lagu dari YouTube (Hexa Sounddeck)')
-    .addStringOption((o) =>
-      o
-        .setName('lagu')
-        .setDescription('Judul lagu atau link YouTube')
-        .setRequired(true)
     ),
 
   new SlashCommandBuilder()

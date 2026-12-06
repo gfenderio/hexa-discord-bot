@@ -1,13 +1,11 @@
-// Import ffmpeg-static first — sets process.env.FFMPEG_PATH so @discordjs/voice finds it
-import ffmpegPath from 'ffmpeg-static';
-process.env.FFMPEG_PATH = ffmpegPath;
-
 import dns from 'node:dns';
 dns.setDefaultResultOrder('ipv4first');
 
-
 import {
   ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   Client,
   EmbedBuilder,
   Events,
@@ -16,14 +14,12 @@ import {
   TextInputBuilder,
   TextInputStyle
 } from 'discord.js';
-import { createRequire } from 'module';
-const require = createRequire(import.meta.url);
-const sodium = require('libsodium-wrappers');
 import { ENV } from './env.js';
 import { withDb } from './storage.js';
 import { buildMB01WelcomeEmbed, handleMB01Message } from './mb01.js';
 import { startSportsReminder } from './sports-reminder.js';
-import { handleMusicButton, handlePlayCommand } from './music/handlers.js';
+
+const OWNER_ID = process.env.OWNER_ID || '419213146209779713';
 
 const enableMessageContent = String(process.env.ENABLE_MESSAGE_CONTENT ?? '')
   .trim()
@@ -51,10 +47,9 @@ client.once(Events.ClientReady, (readyClient) => {
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
-  const OWNER_ID = '419213146209779713';
   if (interaction.user.id !== OWNER_ID) {
     try {
-      const msg = '❌ **Access Denied.** Bot ini dikonfigurasi secara eksklusif untuk Owner Basecamp (<@419213146209779713>).';
+      const msg = `❌ **Access Denied.** Bot ini dikonfigurasi secara eksklusif untuk Owner Basecamp (<@${OWNER_ID}>).`;
       if (interaction.replied || interaction.deferred) {
         await interaction.editReply({ content: msg });
       } else {
@@ -62,22 +57,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
     } catch {
       /* ignore */
-    }
-    return;
-  }
-
-  if (interaction.isButton() && interaction.customId.startsWith('hexa:music:')) {
-    try {
-      await handleMusicButton({ client, interaction });
-    } catch (err) {
-      console.error(err);
-      try {
-        if (!interaction.replied && !interaction.deferred) {
-          await interaction.reply({ content: 'Error kontrol musik.', ephemeral: true });
-        }
-      } catch {
-        /* ignore */
-      }
     }
     return;
   }
@@ -109,8 +88,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       
       const arrayBuffer = await res.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
-      
-      const { EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, AttachmentBuilder } = await import('discord.js');
+
       const attachment = new AttachmentBuilder(buffer, { name: 'regenerated.jpg' });
 
       const embed = new EmbedBuilder()
@@ -322,11 +300,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
       return;
     }
 
-    if (interaction.commandName === 'play') {
-      await handlePlayCommand({ client, interaction });
-      return;
-    }
-
     if (interaction.commandName === 'record') {
       await interaction.deferReply();
       const action = interaction.options.getString('action');
@@ -378,7 +351,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         reason: `AI Chatbox for ${interaction.user.tag}`
       });
 
-      const selectedModel = interaction.options.getString('model') || 'lite';
+      const selectedModel = interaction.options.getString('model') || 'flash';
       
       withDb((db) => {
         db.mb01Threads ??= {};
@@ -436,7 +409,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
   }
 });
 
-await sodium.ready;
 client.login(ENV.DISCORD_TOKEN);
 
 client.on(Events.MessageCreate, async (message) => {
@@ -445,7 +417,7 @@ client.on(Events.MessageCreate, async (message) => {
     if (!message.guildId) return;
     if (!message.channel?.isThread?.()) return;
     if (message.author.bot) return;
-    if (message.author.id !== '419213146209779713') return;
+    if (message.author.id !== OWNER_ID) return;
 
     let metaMb01 = null;
     withDb((db) => {
@@ -476,7 +448,7 @@ client.on(Events.MessageCreate, async (message) => {
         thread: message.channel,
         messageText: text,
         messageAttachments: message.attachments,
-        aiModel: metaMb01.model || 'lite',
+        aiModel: metaMb01.model || 'flash',
         topic: metaMb01.topic
       });
     }

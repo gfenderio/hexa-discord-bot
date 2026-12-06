@@ -29,11 +29,13 @@ Heroku, karena nilainya cuma ada di `.env` laptop rumah.
    `GEMINI_API_KEYS` kosong tidak mematikan bot — cuma `/mb01`, `/nugas`, dan
    sports-reminder yang gagal saat dipanggil.
 
-2. Daftar ulang slash command, sekali saja, biar `/task` hilang dari Discord:
+2. Daftar ulang slash command, sekali saja, biar `/task` dan `/play` hilang dari Discord:
 
    ```bash
    heroku run npm run register:commands -a <nama-app>
    ```
+
+3. Cek dyno & bot sudah ready lewat `GET https://<nama-app>.herokuapp.com/health` (harus mengembalikan `{"status":"ok","botReady":true,...}`).
 
 Ada `push-env.sh` di laptop kantor (sengaja tidak di-commit) yang baca `.env` lalu
 `heroku config:set` sekali jalan tanpa mencetak nilainya. Kalau butuh, tulis ulang
@@ -87,13 +89,19 @@ saat boot ke memori, tulis balik di latar belakang.
 lahir dari satu project yang sama, rotasi tidak menambah kuota harian — cuma membantu
 kalau limitnya per menit.
 
-**Musik (`/play`)** belum pernah dicoba di Heroku. Butuh FFmpeg (sudah lewat
-`ffmpeg-static`) dan bandwidth voice; kalau bermasalah, curigai itu duluan.
+**Musik (`/play`) dan Telegram sudah dihapus seluruhnya.** Hilang: `src/music/*`,
+`src/telegram.js`, dependensi audio/FFmpeg (`@discordjs/voice`, `ffmpeg-static`,
+`play-dl`, `youtube-dl-exec`, `ytdl-core-enhanced`, `libsodium-wrappers`, `opusscript`,
+`tweetnacl`), serta tool VPS Docker (`read_file`, `write_file`, `run_bash_sandbox`) dan
+file legacy (`src/nugas.js`, script tes lama). Slug Heroku jadi jauh lebih ringan.
+
+**Healthcheck & webhook (`src/webhook.js`).** Ditambahkan `GET /` & `GET /health`
+untuk mengecek status dyno + kesiapan bot Discord, serta verifikasi opsional
+`GITHUB_WEBHOOK_SECRET`.
 
 ## Yang belum diuji
 
 Bot belum pernah benar-benar hidup di Heroku — deploy pertama mati di H10 sebelum
 sempat login. Yang sudah diuji lokal: urutan boot (port terbuka duluan), `npm run
-doctor`, dan rotasi key lewat server tiruan (key 1 & 2 dipaksa 429, request pindah
-ke key 3 lalu lanjut round-robin). Yang belum: `/mb01`, `/play`, `/standup`, dan
-webhook GitHub di lingkungan Heroku sungguhan.
+doctor`, healthcheck `/health`, dan rotasi key lewat server tiruan. Yang belum:
+`/mb01`, `/standup`, `/keys`, dan webhook GitHub di lingkungan Heroku sungguhan.

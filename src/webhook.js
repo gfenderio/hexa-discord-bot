@@ -1,17 +1,49 @@
+import crypto from 'node:crypto';
 import express from 'express';
-import bodyParser from 'body-parser';
 import { EmbedBuilder } from 'discord.js';
 import { openai } from './ai.js';
 
 const app = express();
-app.use(bodyParser.json());
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    }
+  })
+);
 
-
+function verifySignature(req) {
+  const secret = (process.env.GITHUB_WEBHOOK_SECRET || '').trim();
+  if (!secret) return true;
+  const sig = req.headers['x-hub-signature-256'];
+  if (typeof sig !== 'string' || !req.rawBody) return false;
+  const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(req.rawBody).digest('hex');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 export function startWebhookServer(discordClient) {
+  const healthHandler = (_req, res) => {
+    res.status(200).json({
+      status: 'ok',
+      botReady: Boolean(discordClient?.isReady?.()),
+      uptimeSec: Math.floor(process.uptime())
+    });
+  };
+  app.get('/', healthHandler);
+  app.get('/health', healthHandler);
+
   app.post('/github-webhook', async (req, res) => {
+    if (!verifySignature(req)) {
+      return res.status(401).send('Invalid signature');
+    }
+
     const event = req.headers['x-github-event'];
     if (event === 'push') {
+      if (!discordClient?.isReady?.()) {
+        return res.status(503).send('Bot not ready');
+      }
       const payload = req.body;
       const repository = payload.repository?.full_name || 'unknown/repo';
       const commits = payload.commits || [];
@@ -59,7 +91,7 @@ ${combinedPatch.slice(0, 15000)}
 \`\`\`
 `;
           const response = await openai.chat.completions.create({
-            model: 'gemini-2.5-pro',
+            model: process.env.WEBHOOK_AI_MODEL || 'gemini-3.8-flash',
             messages: [{ role: 'user', content: prompt }],
             temperature: 0.3
           });
