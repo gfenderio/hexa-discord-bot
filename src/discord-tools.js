@@ -234,6 +234,17 @@ export const MB01_TOOLS_DECLARATION = [
   }
 ];
 
+const MENTION_TOOL_NAMES = new Set([
+  'search_web',
+  'read_url',
+  'get_youtube_transcript',
+  'generate_image'
+]);
+
+export const MENTION_TOOLS_DECLARATION = MB01_TOOLS_DECLARATION.filter((t) =>
+  MENTION_TOOL_NAMES.has(t.function.name)
+);
+
 export async function executeMB01Tool(name, args, { guild, thread }) {
   try {
     switch (name) {

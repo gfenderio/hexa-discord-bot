@@ -353,7 +353,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         reason: `AI Chatbox for ${interaction.user.tag}`
       });
 
-      const selectedModel = interaction.options.getString('model') || 'flash';
+      const selectedModel = interaction.options.getString('model') || 'lite';
       
       withDb((db) => {
         db.mb01Threads ??= {};
@@ -449,7 +449,7 @@ client.on(Events.MessageCreate, async (message) => {
           thread: message.channel,
           messageText: text,
           messageAttachments: message.attachments,
-          aiModel: metaMb01.model || 'flash',
+          aiModel: metaMb01.model || 'lite',
           topic: metaMb01.topic,
           sourceMessage: message
         });
@@ -476,10 +476,11 @@ client.on(Events.MessageCreate, async (message) => {
       thread: message.channel,
       messageText: cleanText,
       messageAttachments: message.attachments,
-      aiModel: 'flash',
+      aiModel: 'lite',
       topic: 'mention',
+      sourceMessage: message,
       replyToMessage: message,
-      historyLimit: 15
+      historyLimit: 10
     });
   } catch (e) {
     console.error(e);

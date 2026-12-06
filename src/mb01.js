@@ -2,7 +2,11 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { EmbedBuilder } from 'discord.js';
-import { MB01_TOOLS_DECLARATION, executeMB01Tool } from './discord-tools.js';
+import {
+  MB01_TOOLS_DECLARATION,
+  MENTION_TOOLS_DECLARATION,
+  executeMB01Tool
+} from './discord-tools.js';
 import { openai } from './ai.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -97,11 +101,65 @@ async function setReaction(sourceMessage, addEmoji, removeEmoji = null) {
   } catch { /* ignore missing reaction permission */ }
 }
 
+const SERVER_OR_CODE_RE = /\b(channel|kategori|category|role|arsip|archive|server|rename|key|model|kode|code|bug|error|css|html|react|kotlin|android|python|script|api|sql|docker|git)\b/i;
+
+async function streamCompletion(params, { onTextUpdate }) {
+  const stream = await openai.chat.completions.create({
+    ...params,
+    stream: true
+  });
+
+  let content = '';
+  const toolCallsMap = new Map();
+  let lastFlush = 0;
+
+  for await (const chunk of stream) {
+    const delta = chunk?.choices?.[0]?.delta;
+    if (!delta) continue;
+
+    if (delta.content) {
+      content += delta.content;
+      const now = Date.now();
+      if (toolCallsMap.size === 0 && (now - lastFlush >= 1000 || (lastFlush === 0 && content.length >= 60))) {
+        lastFlush = now;
+        await onTextUpdate(content);
+      }
+    }
+
+    if (Array.isArray(delta.tool_calls)) {
+      for (const tc of delta.tool_calls) {
+        const idx = tc.index ?? 0;
+        if (!toolCallsMap.has(idx)) {
+          toolCallsMap.set(idx, {
+            id: tc.id || `call_${idx}`,
+            type: 'function',
+            function: { name: '', arguments: '' }
+          });
+        }
+        const entry = toolCallsMap.get(idx);
+        if (tc.id) entry.id = tc.id;
+        if (tc.function?.name) entry.function.name += tc.function.name;
+        if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
+      }
+    }
+  }
+
+  const toolCalls = [...toolCallsMap.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, v]) => v);
+
+  return {
+    role: 'assistant',
+    content: content || null,
+    ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
+  };
+}
+
 export async function handleMB01Message({
   thread,
   messageText,
   messageAttachments,
-  aiModel = 'flash',
+  aiModel = 'lite',
   topic = 'mb01',
   sourceMessage = null,
   replyToMessage = null,
@@ -110,6 +168,7 @@ export async function handleMB01Message({
   const reactTarget = sourceMessage || replyToMessage;
   let statusMsg = null;
   let succeeded = false;
+  const startedAt = Date.now();
 
   try {
     await setReaction(reactTarget, '⏳');
@@ -124,19 +183,18 @@ export async function handleMB01Message({
     }
     const sorted = [...messages.values()].reverse();
 
+    const isMention = topic === 'mention';
+    const needsFullContext = !isMention || SERVER_OR_CODE_RE.test(messageText || '');
+    const toolsToUse = needsFullContext ? MB01_TOOLS_DECLARATION : MENTION_TOOLS_DECLARATION;
+
     const history = [];
 
     history.push({
       role: 'system',
-      content: `Kamu adalah Asisten AI profesional untuk basecamp startup/komunitas ini. Tugas utamamu adalah melayani pengguna dengan efisien, cerdas, dan sopan.
-Karakteristikmu:
-- Sangat profesional, berwawasan luas, dan langsung ke poin permasalahan (to-the-point).
-- Bisa membantu hal teknis seperti programming, mengatur server Discord via fungsi, atau sekadar menjawab pertanyaan.
-- Gunakan bahasa Indonesia baku namun tetap santai (tidak kaku).
-- Efisien dalam memakai tool: jangan mengulang \`search_web\` lebih dari 2 kali untuk pertanyaan yang sama; jika sudah cukup data atau pencarian gagal, langsung jawab dengan ringkas dan jelas.
-Batasi panjang jawaban agar tidak melebihi 1800 karakter supaya pas di Discord.
-
-${cachedSkills}`
+      content: `Kamu adalah Asisten AI profesional untuk basecamp startup/komunitas ini. Jawab langsung ke inti (to-the-point) dalam bahasa Indonesia santai tapi jelas.
+Aturan penting:
+- Efisien memakai tool: jangan ulang \`search_web\` lebih dari 2 kali untuk pertanyaan sama; jika data sudah cukup atau pencarian gagal, langsung jawab ringkas.
+- Batasi panjang jawaban agar tidak melebihi 1800 karakter supaya rapi di Discord.${needsFullContext && cachedSkills ? `\n\n${cachedSkills}` : ''}`
     });
 
     const recentImgCutoff = Math.max(0, sorted.length - 3);
@@ -228,7 +286,7 @@ ${cachedSkills}`
     }
 
     const modelToUse = MODEL_ALIASES[aiModel] || aiModel;
-    const reasoningEffort = aiModel === 'pro' ? 'medium' : 'low';
+    const reasoningEffort = aiModel === 'pro' ? 'medium' : (aiModel === 'lite' ? 'minimal' : 'low');
 
     let typingInterval = null;
     try {
@@ -240,16 +298,45 @@ ${cachedSkills}`
       let iterations = 0;
       while (iterations < MAX_TOOL_ITERATIONS) {
         iterations++;
-        const response = await openai.chat.completions.create({
-          model: modelToUse,
-          reasoning_effort: reasoningEffort,
-          messages: history,
-          tools: MB01_TOOLS_DECLARATION,
-          tool_choice: 'auto',
-          temperature: 0.7
-        });
+        const turnStart = Date.now();
+        let streamMsg = null;
 
-        const message = response.choices[0].message;
+        const message = await streamCompletion(
+          {
+            model: modelToUse,
+            reasoning_effort: reasoningEffort,
+            messages: history,
+            tools: toolsToUse,
+            tool_choice: 'auto',
+            temperature: 0.7
+          },
+          {
+            onTextUpdate: async (partial) => {
+              const preview = discordizeMarkdown(partial);
+              if (!preview) return;
+              const clipped = preview.slice(0, 1950) + (preview.length > 1950 ? '…' : ' ▌');
+              try {
+                if (statusMsg) {
+                  await statusMsg.delete().catch(() => {});
+                  statusMsg = null;
+                }
+                if (streamMsg) {
+                  await streamMsg.edit(clipped);
+                } else if (replyToMessage) {
+                  streamMsg = await replyToMessage.reply(clipped);
+                  replyToMessage = null;
+                } else {
+                  streamMsg = await thread.send(clipped);
+                }
+              } catch { /* ignore transient edit errors */ }
+            }
+          }
+        );
+
+        console.log(
+          `[MB01] turn #${iterations} (${modelToUse}/${reasoningEffort}) ${Date.now() - turnStart}ms` +
+          (message.tool_calls ? ` tools=[${message.tool_calls.map(t => t.function.name).join(',')}]` : '')
+        );
         history.push(message);
 
         if (message.content) {
@@ -259,9 +346,19 @@ ${cachedSkills}`
               await statusMsg.delete().catch(() => {});
               statusMsg = null;
             }
-            await sendReplyChunks(thread, text, replyToMessage);
-            replyToMessage = null; // hanya reply pada respons pertama
+            const chunks = text.match(/[\s\S]{1,1900}/g) || [];
+            if (streamMsg && chunks.length > 0) {
+              await streamMsg.edit(chunks[0]).catch(() => {});
+              for (let c = 1; c < chunks.length; c++) {
+                await thread.send(chunks[c]);
+              }
+            } else {
+              await sendReplyChunks(thread, text, replyToMessage);
+              replyToMessage = null;
+            }
           }
+        } else if (streamMsg) {
+          await streamMsg.delete().catch(() => {});
         }
 
         if (message.tool_calls && message.tool_calls.length > 0) {
@@ -277,7 +374,7 @@ ${cachedSkills}`
 
           const results = await Promise.all(
             message.tool_calls.map(async (toolCall) => {
-              console.log(`[MB01] Executing tool: ${toolCall.function.name}`);
+              const t0 = Date.now();
               let toolResult;
               try {
                 const args = JSON.parse(toolCall.function.arguments);
@@ -286,6 +383,7 @@ ${cachedSkills}`
                 console.error(`Tool error [${toolCall.function.name}]:`, e);
                 toolResult = { error: `Failed to execute: ${e.message}` };
               }
+              console.log(`[MB01] tool ${toolCall.function.name} finished in ${Date.now() - t0}ms`);
               return {
                 role: 'tool',
                 tool_call_id: toolCall.id,
@@ -308,6 +406,7 @@ ${cachedSkills}`
       if (statusMsg) await statusMsg.delete().catch(() => {});
     }
 
+    console.log(`[MB01] total elapsed ${Date.now() - startedAt}ms`);
     await setReaction(reactTarget, '✅', '⏳');
   } catch (error) {
     console.error('❌ Error Moody Blues AI:', error);

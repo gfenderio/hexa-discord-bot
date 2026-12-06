@@ -3,17 +3,16 @@
 // terbukti mengarang jam, sementara pengingat salah jam lebih buruk daripada
 // tidak ada pengingat sama sekali.
 
-const TSDB = 'https://www.thesportsdb.com/api/v1/json/3';
-const JOLPICA = 'https://api.jolpi.ca/ergast/f1';
+const ESPN = 'https://site.api.espn.com/apis/site/v2/sports';
 const MOTOGP = 'https://api.motogp.pulselive.com/motogp/v1';
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// ID tim di TheSportsDB, sudah diverifikasi lewat searchteams.php.
+// ID tim di ESPN Soccer API (sudah diverifikasi lewat search API).
 const TEAMS = [
-  { id: '133602', sport: 'Liverpool' },
-  { id: '140164', sport: 'Timnas Indonesia' }
+  { id: '364', sport: 'Liverpool' },
+  { id: '4895', sport: 'Timnas Indonesia' }
 ];
 
 export function wibDateString(date = new Date()) {
@@ -26,7 +25,10 @@ async function getJson(url, timeoutMs = 15000) {
   try {
     const res = await fetch(url, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; hexa-discord-bot)' }
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: 'application/json'
+      }
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
@@ -37,21 +39,24 @@ async function getJson(url, timeoutMs = 15000) {
 
 async function fetchF1(wibDate) {
   const year = wibDate.slice(0, 4);
-  const data = await getJson(`${JOLPICA}/${year}/races/?format=json`);
-  const races = data?.MRData?.RaceTable?.Races ?? [];
+  const data = await getJson(`${ESPN}/racing/f1/scoreboard?dates=${year}`);
+  const events = data?.events ?? [];
   const out = [];
 
-  for (const race of races) {
-    // Jolpica memberi tanggal dan jam UTC terpisah; tanpa jam, balapan dilewat
-    // daripada ditebak.
-    if (!race.date || !race.time) continue;
-    const time = Date.parse(`${race.date}T${race.time}`);
+  for (const ev of events) {
+    // Hanya balapan utama (Race), bukan latihan bebas atau kualifikasi.
+    const raceComp = (ev?.competitions ?? []).find(
+      (c) => String(c?.type?.abbreviation ?? '').toLowerCase() === 'race'
+    );
+    const rawDate = raceComp?.date;
+    if (!rawDate) continue;
+    const time = Date.parse(rawDate);
     if (isNaN(time) || wibDateString(new Date(time)) !== wibDate) continue;
     out.push({
       sport: 'F1',
-      event: `F1 ${race.raceName}`,
+      event: `F1 ${ev.name || ev.shortName || 'Grand Prix'}`,
       time,
-      source: race.url || `${JOLPICA}/${year}/races/`
+      source: ev?.links?.[0]?.href || 'https://www.espn.com/f1/schedule'
     });
   }
   return out;
@@ -93,20 +98,18 @@ async function fetchMoto3(wibDate) {
 }
 
 async function fetchTeam(team, wibDate) {
-  const data = await getJson(`${TSDB}/eventsnext.php?id=${team.id}`);
+  const data = await getJson(`${ESPN}/soccer/all/teams/${team.id}/schedule`);
   const out = [];
 
   for (const e of data?.events ?? []) {
-    // strTimestamp berformat UTC tanpa penanda zona, jadi Z ditambahkan sendiri.
-    if (!e?.strTimestamp) continue;
-    const raw = e.strTimestamp.trim();
-    const time = Date.parse(/(Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}Z`);
+    if (!e?.date) continue;
+    const time = Date.parse(e.date);
     if (isNaN(time) || wibDateString(new Date(time)) !== wibDate) continue;
     out.push({
       sport: team.sport,
-      event: e.strEvent || `${team.sport} match`,
+      event: e.name || e.shortName || `${team.sport} match`,
       time,
-      source: e.idEvent ? `https://www.thesportsdb.com/event/${e.idEvent}` : TSDB
+      source: e?.links?.[0]?.href || `https://www.espn.com/soccer/team/fixtures/_/id/${team.id}`
     });
   }
   return out;
