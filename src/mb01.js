@@ -131,6 +131,8 @@ const STEP_LABELS = {
   search_web: 'cari di web',
   read_url: 'baca halaman',
   get_youtube_transcript: 'baca transkrip YouTube',
+  search_image: 'cari gambar',
+  find_member: 'cari member server',
   generate_image: 'buat gambar',
   get_server_info: 'cek info server',
   get_api_pool_status: 'cek kolam API key',
@@ -224,6 +226,8 @@ Aturan kerja:
 - Jangan menarasikan pemakaian tool ("sebentar saya cek dulu..."); langsung jalankan tool dan berikan hasil akhirnya.
 - Jangan menjanjikan tindak lanjut ("nanti saya kabari", "lagi saya telusuri"): selesaikan di giliran ini juga.
 - Jangan mengarang angka, jadwal, atau fakta. Untuk klasemen bola/F1 gunakan \`get_sports_standings\`, untuk jadwal tanding F1/Moto3/Liverpool/Timnas gunakan \`get_sports_schedule\`.
+- Jika user meminta men-tag/mention member server, WAJIB panggil \`find_member\` terlebih dahulu lalu tulis mention resmi \`<@USER_ID>\` dari hasil tool (jangan cuma tulis \`@Nama\`).
+- Jika user meminta mengirim foto/gambar benda nyata (kendaraan, produk, tokoh, tempat, meme), gunakan \`search_image\`. Gunakan \`generate_image\` hanya jika diminta membuat ilustrasi/gambar AI baru.
 - Jika user meminta diingatkan pada waktu tertentu, gunakan \`add_reminder\` (selalu sertakan tautan Google Calendar dari hasil tool) dan \`list_reminders\` / \`delete_reminder\` / \`get_calendar_events\` sesuai kebutuhan.
 - Jika user meminta mengingat/melupakan sesuatu atau menyebut preferensi/fakta penting jangka panjang, gunakan tool \`remember_fact\` / \`forget_fact\`.
 - Efisien memakai tool: jangan ulang \`search_web\` lebih dari 2 kali untuk pertanyaan sama.

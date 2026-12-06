@@ -1,11 +1,9 @@
 {
-  "id": "2026-12-06-1",
-  "title": "Upgrade Memori Postgres, Reminder + Google Calendar, Jadwal Olahraga & Ops Log",
+  "id": "2026-12-06-2",
+  "title": "Fix Mention Member Asli (<@ID>) & Cari Gambar Real-Time",
   "items": [
-    "Channel ini sekarang otomatis menerima pengumuman **What's New** tiap bot update & alert error otomatis.",
-    "Reminder pribadi bebas lewat `@Moody Blues ingetin aku ...` (tersimpan di Heroku Postgres + tombol 1-klik tambah ke Google Calendar + opsional baca jadwal iCal Google Calendar).",
-    "Tool baru `get_sports_schedule`: tanya langsung jadwal tanding berikutnya untuk F1, Moto3, Liverpool, dan Timnas Indonesia.",
-    "Tool `get_sports_standings`: full klasemen real-time EPL, UCL, La Liga, Serie A, Bundesliga, Ligue 1, Liga 1, dan F1.",
-    "Long-term memory persisten di Heroku Postgres (`remember_fact` / `forget_fact`), reaksi `⏳` → `✅`, delayed status, dan penghapusan command mock `/record`."
+    "Tool baru `find_member`: saat diminta nge-tag anggota server (mis. `@Galang`), bot sekarang mencari ID member dan memakai mention Discord asli `<@USER_ID>` supaya notif benar-benar masuk.",
+    "Tool baru `search_image`: cari & kirim foto asli langsung dari web (mis. motor Italjet, produk, meme) tanpa kena rate limit Pollinations.",
+    "Menambahkan timeout 12 detik pada `generate_image` agar tidak menggantung."
   ]
 }

@@ -156,13 +156,43 @@ export const MB01_TOOLS_DECLARATION = [
     type: 'function',
     function: {
       name: 'generate_image',
-      description: 'Generate sebuah gambar berdasarkan prompt teks dan kirimkan langsung ke chat.',
+      description: 'Generate gambar AI baru dari nol (ilustrasi/seni/imajinasi) berdasarkan prompt bahasa Inggris. Untuk foto benda/produk/kendaraan nyata, pakai search_image.',
       parameters: {
         type: 'object',
         properties: {
           prompt: { type: 'string', description: 'Deskripsi gambar yang ingin digenerate dalam bahasa Inggris' }
         },
         required: ['prompt'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_image',
+      description: 'Cari dan kirimkan foto/gambar asli dari web langsung ke chat Discord. Gunakan ini saat user meminta gambar benda nyata, kendaraan, produk, tokoh, tempat, atau meme.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Kata kunci gambar yang dicari (misal: "Italjet Dragster motorcycle")' }
+        },
+        required: ['query'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'find_member',
+      description: 'Cari anggota server Discord berdasarkan nama/nickname/username untuk mendapatkan mention resmi (<@USER_ID>) agar notifikasi benar-benar masuk.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'Nama, nickname, atau username member yang dicari (misal: "galang")' }
+        },
+        required: ['query'],
         additionalProperties: false
       }
     }
@@ -368,6 +398,8 @@ const MENTION_TOOL_NAMES = new Set([
   'read_url',
   'get_youtube_transcript',
   'generate_image',
+  'search_image',
+  'find_member',
   'get_sports_standings',
   'get_sports_schedule',
   'remember_fact',
@@ -510,7 +542,8 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
               const randomIp = `${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}`;
               
               res = await fetch(finalImageUrl, {
-                headers: { 'X-Forwarded-For': randomIp }
+                headers: { 'X-Forwarded-For': randomIp },
+                signal: AbortSignal.timeout(12000)
               });
               if (res.ok) break;
             }
@@ -547,6 +580,118 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
         return { success: true, message: "Gambar berhasil digenerate dan diunggah ke chat." };
       }
       
+      case 'search_image': {
+        const query = String(args.query || '').trim();
+        if (!query) return { error: 'Query gambar kosong.' };
+        const headers = {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+        };
+        try {
+          const searchRes = await fetch(
+            `https://www.bing.com/images/search?q=${encodeURIComponent(query)}&form=HDRSC2`,
+            { headers, signal: AbortSignal.timeout(8000) }
+          );
+          if (!searchRes.ok) throw new Error(`Bing HTTP ${searchRes.status}`);
+          const html = await searchRes.text();
+          const rawUrls = [...html.matchAll(/murl&quot;:&quot;(https?:\/\/[^&]+)/g)].map((m) => m[1]);
+          if (rawUrls.length === 0) return { error: `Tidak ditemukan gambar untuk "${query}".` };
+
+          // Utamakan URL gambar langsung (bukan proxy /_next/image)
+          const sortedUrls = [
+            ...rawUrls.filter((u) => !u.includes('/_next/image')),
+            ...rawUrls.filter((u) => u.includes('/_next/image'))
+          ].slice(0, 6);
+
+          let chosenUrl = null;
+          let buffer = null;
+          let ext = 'jpg';
+
+          for (const imgUrl of sortedUrls) {
+            try {
+              const r = await fetch(imgUrl, { headers, signal: AbortSignal.timeout(6000) });
+              const ct = (r.headers.get('content-type') || '').toLowerCase();
+              if (!r.ok || !ct.startsWith('image/')) continue;
+              const ab = await r.arrayBuffer();
+              if (ab.byteLength < 2048 || ab.byteLength > 8 * 1024 * 1024) continue;
+              buffer = Buffer.from(ab);
+              chosenUrl = imgUrl;
+              if (ct.includes('png')) ext = 'png';
+              else if (ct.includes('webp')) ext = 'webp';
+              else if (ct.includes('gif')) ext = 'gif';
+              break;
+            } catch { /* coba kandidat berikutnya */ }
+          }
+
+          if (thread) {
+            if (buffer) {
+              const filename = `image.${ext}`;
+              const attachment = new AttachmentBuilder(buffer, { name: filename });
+              const embed = new EmbedBuilder()
+                .setTitle(`🖼️ ${query.slice(0, 200)}`)
+                .setImage(`attachment://${filename}`)
+                .setColor(0x5865F2);
+              await thread.send({ embeds: [embed], files: [attachment] });
+            } else {
+              const fallbackUrl = sortedUrls[0];
+              const embed = new EmbedBuilder()
+                .setTitle(`🖼️ ${query.slice(0, 200)}`)
+                .setImage(fallbackUrl)
+                .setColor(0x5865F2);
+              await thread.send({ embeds: [embed] });
+              chosenUrl = fallbackUrl;
+            }
+          }
+
+          return { success: true, query, imageUrl: chosenUrl, message: 'Gambar berhasil dikirim ke chat.' };
+        } catch (e) {
+          return { error: `Gagal mencari gambar: ${e.message}` };
+        }
+      }
+
+      case 'find_member': {
+        if (!guild) return { error: 'Tool ini hanya bisa dipakai di dalam server Discord.' };
+        const q = String(args.query || '').trim();
+        if (!q) return { error: 'Nama member tidak boleh kosong.' };
+        const found = new Map();
+
+        try {
+          const searched = await guild.members.search({ query: q, limit: 10 });
+          for (const m of searched.values()) {
+            found.set(m.id, {
+              id: m.id,
+              username: m.user.username,
+              displayName: m.displayName,
+              mention: `<@${m.id}>`,
+              bot: m.user.bot
+            });
+          }
+        } catch (e) {
+          console.warn('[find_member] REST search fallback ke cache:', e.message);
+        }
+
+        if (found.size === 0) {
+          const ql = q.toLowerCase();
+          for (const m of guild.members.cache.values()) {
+            const hay = `${m.displayName} ${m.user.username} ${m.user.globalName || ''}`.toLowerCase();
+            if (hay.includes(ql)) {
+              found.set(m.id, {
+                id: m.id,
+                username: m.user.username,
+                displayName: m.displayName,
+                mention: `<@${m.id}>`,
+                bot: m.user.bot
+              });
+            }
+          }
+        }
+
+        const list = [...found.values()].filter((m) => !m.bot);
+        if (list.length === 0) {
+          return { success: false, message: `Tidak ditemukan member dengan nama "${q}".` };
+        }
+        return { success: true, members: list };
+      }
+
       case 'get_youtube_transcript': {
         try {
           const { YoutubeTranscript } = await import('youtube-transcript');
