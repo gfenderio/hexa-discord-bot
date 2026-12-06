@@ -103,58 +103,6 @@ async function setReaction(sourceMessage, addEmoji, removeEmoji = null) {
 
 const SERVER_OR_CODE_RE = /\b(channel|kategori|category|role|arsip|archive|server|rename|key|model|kode|code|bug|error|css|html|react|kotlin|android|python|script|api|sql|docker|git)\b/i;
 
-async function streamCompletion(params, { onTextUpdate }) {
-  const stream = await openai.chat.completions.create({
-    ...params,
-    stream: true
-  });
-
-  let content = '';
-  const toolCallsMap = new Map();
-  let lastFlush = 0;
-
-  for await (const chunk of stream) {
-    const delta = chunk?.choices?.[0]?.delta;
-    if (!delta) continue;
-
-    if (delta.content) {
-      content += delta.content;
-      const now = Date.now();
-      if (toolCallsMap.size === 0 && (now - lastFlush >= 1000 || (lastFlush === 0 && content.length >= 60))) {
-        lastFlush = now;
-        await onTextUpdate(content);
-      }
-    }
-
-    if (Array.isArray(delta.tool_calls)) {
-      for (const tc of delta.tool_calls) {
-        const idx = tc.index ?? 0;
-        if (!toolCallsMap.has(idx)) {
-          toolCallsMap.set(idx, {
-            id: tc.id || `call_${idx}`,
-            type: 'function',
-            function: { name: '', arguments: '' }
-          });
-        }
-        const entry = toolCallsMap.get(idx);
-        if (tc.id) entry.id = tc.id;
-        if (tc.function?.name) entry.function.name += tc.function.name;
-        if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
-      }
-    }
-  }
-
-  const toolCalls = [...toolCallsMap.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([, v]) => v);
-
-  return {
-    role: 'assistant',
-    content: content || null,
-    ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
-  };
-}
-
 export async function handleMB01Message({
   thread,
   messageText,
@@ -286,7 +234,8 @@ Aturan penting:
     }
 
     const modelToUse = MODEL_ALIASES[aiModel] || aiModel;
-    const reasoningEffort = aiModel === 'pro' ? 'medium' : (aiModel === 'lite' ? 'minimal' : 'low');
+    // gemini-3.5-flash-lite sudah default minimal thinking; untuk flash/pro set reasoning_effort eksplisit.
+    const reasoningEffort = aiModel === 'pro' ? 'medium' : (aiModel === 'flash' ? 'low' : undefined);
 
     let typingInterval = null;
     try {
@@ -299,42 +248,21 @@ Aturan penting:
       while (iterations < MAX_TOOL_ITERATIONS) {
         iterations++;
         const turnStart = Date.now();
-        let streamMsg = null;
 
-        const message = await streamCompletion(
-          {
-            model: modelToUse,
-            reasoning_effort: reasoningEffort,
-            messages: history,
-            tools: toolsToUse,
-            tool_choice: 'auto',
-            temperature: 0.7
-          },
-          {
-            onTextUpdate: async (partial) => {
-              const preview = discordizeMarkdown(partial);
-              if (!preview) return;
-              const clipped = preview.slice(0, 1950) + (preview.length > 1950 ? '…' : ' ▌');
-              try {
-                if (statusMsg) {
-                  await statusMsg.delete().catch(() => {});
-                  statusMsg = null;
-                }
-                if (streamMsg) {
-                  await streamMsg.edit(clipped);
-                } else if (replyToMessage) {
-                  streamMsg = await replyToMessage.reply(clipped);
-                  replyToMessage = null;
-                } else {
-                  streamMsg = await thread.send(clipped);
-                }
-              } catch { /* ignore transient edit errors */ }
-            }
-          }
-        );
+        const reqBody = {
+          model: modelToUse,
+          messages: history,
+          tools: toolsToUse,
+          tool_choice: 'auto',
+          temperature: 0.7
+        };
+        if (reasoningEffort) reqBody.reasoning_effort = reasoningEffort;
+
+        const response = await openai.chat.completions.create(reqBody);
+        const message = response.choices[0].message;
 
         console.log(
-          `[MB01] turn #${iterations} (${modelToUse}/${reasoningEffort}) ${Date.now() - turnStart}ms` +
+          `[MB01] turn #${iterations} (${modelToUse}/${reasoningEffort || 'default'}) ${Date.now() - turnStart}ms` +
           (message.tool_calls ? ` tools=[${message.tool_calls.map(t => t.function.name).join(',')}]` : '')
         );
         history.push(message);
@@ -346,19 +274,9 @@ Aturan penting:
               await statusMsg.delete().catch(() => {});
               statusMsg = null;
             }
-            const chunks = text.match(/[\s\S]{1,1900}/g) || [];
-            if (streamMsg && chunks.length > 0) {
-              await streamMsg.edit(chunks[0]).catch(() => {});
-              for (let c = 1; c < chunks.length; c++) {
-                await thread.send(chunks[c]);
-              }
-            } else {
-              await sendReplyChunks(thread, text, replyToMessage);
-              replyToMessage = null;
-            }
+            await sendReplyChunks(thread, text, replyToMessage);
+            replyToMessage = null;
           }
-        } else if (streamMsg) {
-          await streamMsg.delete().catch(() => {});
         }
 
         if (message.tool_calls && message.tool_calls.length > 0) {
