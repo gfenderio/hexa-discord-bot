@@ -1,9 +1,9 @@
 {
-  "id": "2026-12-06-7",
-  "title": "Akses Member Terbatas (5 Req/Menit + Persetujuan Owner) & Karakter Moody Blues",
+  "id": "2026-12-06-8",
+  "title": "Hardening Akses Member Tamu (Hard Cap, Cabut Akses & Anti-Flood)",
   "items": [
-    "Member lain di server sekarang boleh memakai `@Moody Blues` (khusus tool publik yang aman, tanpa akses admin/memori/kalender Owner) dengan batas **5 permintaan per menit**.",
-    "Jika batas terlampaui, bot otomatis mengirim kartu persetujuan profesional yang men-tag Owner dengan tombol **Izinkan (30 Menit)** atau **Tolak**.",
-    "Penyesuaian gaya bicara Moody Blues menjadi tenang, tajam, *stoic*, dan langsung ke inti (ala Abbacchio / Moody Blues tanpa berlebihan)."
+    "Tombol persetujuan Owner sekarang memakai **hard cap +20 permintaan / 30 menit** (bukan unlimited) agar kuota API key tidak bisa dikuras.",
+    "Ditambahkan tombol **🔒 Cabut Akses** langsung di embed persetujuan supaya Owner bisa memutus akses tambahan dalam 1 klik kapan saja.",
+    "Ditambahkan *in-flight lock* (maks 1 permintaan aktif bersamaan per member tamu) untuk mencegah spam paralel."
   ]
 }

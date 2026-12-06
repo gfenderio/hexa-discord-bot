@@ -23,8 +23,11 @@ import { announceWhatsNew, initOpsLog, reportError } from './ops-log.js';
 import { scrub } from './redact.js';
 import {
   GUEST_LIMIT_CONFIG,
+  acquireGuestSlot,
   checkGuestLimit,
   grantAccess,
+  isValidDiscordId,
+  releaseGuestSlot,
   revokeAccess
 } from './guest-access.js';
 
@@ -85,18 +88,45 @@ client.on(Events.InteractionCreate, async (interaction) => {
     return;
   }
 
-  // Tombol persetujuan akses tambahan bagi member yang terkena batas 5 req/menit
-  if (interaction.isButton() && (interaction.customId.startsWith('guest_allow:') || interaction.customId.startsWith('guest_deny:'))) {
+  // Tombol persetujuan / pencabutan akses tambahan bagi member yang terkena batas 5 req/menit
+  if (
+    interaction.isButton() &&
+    (interaction.customId.startsWith('guest_allow:') ||
+      interaction.customId.startsWith('guest_deny:') ||
+      interaction.customId.startsWith('guest_revoke:'))
+  ) {
     try {
       const [action, targetUserId] = interaction.customId.split(':');
+      if (!isValidDiscordId(targetUserId)) {
+        await interaction.reply({ content: 'ID target tidak valid.', ephemeral: true });
+        return;
+      }
+
       if (action === 'guest_allow') {
-        const until = grantAccess(targetUserId);
+        const { until, remaining } = grantAccess(targetUserId);
         const updatedEmbed = new EmbedBuilder()
           .setColor(0x57F287)
           .setTitle('✅ Akses Tambahan Disetujui')
           .setDescription(
             `Owner telah menyetujui akses tambahan untuk <@${targetUserId}>.\n` +
-            `Batas pemakaian sementara dibuka hingga <t:${Math.round(until / 1000)}:R> (${GUEST_LIMIT_CONFIG.grantMinutes} menit).`
+            `Kuota tambahan: **+${remaining} permintaan** berlaku hingga <t:${Math.round(until / 1000)}:R> (${GUEST_LIMIT_CONFIG.grantMinutes} menit).`
+          )
+          .setTimestamp();
+        const revokeRow = new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setCustomId(`guest_revoke:${targetUserId}`)
+            .setLabel('🔒 Cabut Akses')
+            .setStyle(ButtonStyle.Danger)
+        );
+        await interaction.update({ embeds: [updatedEmbed], components: [revokeRow] });
+      } else if (action === 'guest_revoke') {
+        revokeAccess(targetUserId);
+        const updatedEmbed = new EmbedBuilder()
+          .setColor(0x64748B)
+          .setTitle('🔒 Akses Tambahan Dicabut')
+          .setDescription(
+            `Akses tambahan untuk <@${targetUserId}> telah dicabut oleh Owner.\n` +
+            `Batas standar (${GUEST_LIMIT_CONFIG.maxPerMinute} permintaan/menit) kembali berlaku.`
           )
           .setTimestamp();
         await interaction.update({ embeds: [updatedEmbed], components: [] });
@@ -520,15 +550,21 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     if (!isOwner) {
+      if (!acquireGuestSlot(message.author.id)) {
+        await message.react('⏳').catch(() => {});
+        return;
+      }
+
       const gate = checkGuestLimit(message.author.id);
       if (!gate.allowed) {
+        releaseGuestSlot(message.author.id);
         if (gate.shouldPromptOwner) {
           const embed = new EmbedBuilder()
             .setColor(0xF59E0B)
             .setTitle('⚠️ Batas Pemakaian Tercapai')
             .setDescription(
               `<@${message.author.id}> telah mencapai batas **${GUEST_LIMIT_CONFIG.maxPerMinute} permintaan per menit**.\n\n` +
-              `<@${OWNER_ID}>, apakah Anda ingin memberikan akses tambahan sementara (${GUEST_LIMIT_CONFIG.grantMinutes} menit) untuk member ini?`
+              `<@${OWNER_ID}>, apakah Anda ingin memberikan akses tambahan sementara (**+${GUEST_LIMIT_CONFIG.grantMaxRequests} permintaan / ${GUEST_LIMIT_CONFIG.grantMinutes} menit**) untuk member ini?`
             )
             .setFooter({ text: `Reset otomatis dalam ~${gate.retryAfterSec} detik jika tidak disetujui` })
             .setTimestamp();
@@ -536,7 +572,7 @@ client.on(Events.MessageCreate, async (message) => {
           const row = new ActionRowBuilder().addComponents(
             new ButtonBuilder()
               .setCustomId(`guest_allow:${message.author.id}`)
-              .setLabel(`✅ Izinkan (${GUEST_LIMIT_CONFIG.grantMinutes} Menit)`)
+              .setLabel(`✅ Izinkan (+${GUEST_LIMIT_CONFIG.grantMaxRequests} Req / ${GUEST_LIMIT_CONFIG.grantMinutes}m)`)
               .setStyle(ButtonStyle.Success),
             new ButtonBuilder()
               .setCustomId(`guest_deny:${message.author.id}`)
@@ -557,17 +593,21 @@ client.on(Events.MessageCreate, async (message) => {
       }
     }
 
-    await handleMB01Message({
-      thread: message.channel,
-      messageText: cleanText,
-      messageAttachments: message.attachments,
-      aiModel: 'lite',
-      topic: 'mention',
-      isOwner,
-      sourceMessage: message,
-      replyToMessage: message,
-      historyLimit: 10
-    });
+    try {
+      await handleMB01Message({
+        thread: message.channel,
+        messageText: cleanText,
+        messageAttachments: message.attachments,
+        aiModel: 'lite',
+        topic: 'mention',
+        isOwner,
+        sourceMessage: message,
+        replyToMessage: message,
+        historyLimit: 10
+      });
+    } finally {
+      if (!isOwner) releaseGuestSlot(message.author.id);
+    }
   } catch (e) {
     console.error(e);
   }
