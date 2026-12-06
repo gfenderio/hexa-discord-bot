@@ -20,6 +20,7 @@ import { buildMB01WelcomeEmbed, handleMB01Message } from './mb01.js';
 import { startSportsReminder } from './sports-reminder.js';
 import { startPersonalReminders } from './reminders.js';
 import { announceWhatsNew, initOpsLog, reportError } from './ops-log.js';
+import { scrub } from './redact.js';
 
 const OWNER_ID = process.env.OWNER_ID || '419213146209779713';
 
@@ -92,7 +93,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
         finalImageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?seed=${seed}&nologo=true&model=${model}`;
         const randomIp = `${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}`;
         res = await fetch(finalImageUrl, {
-          headers: { 'X-Forwarded-For': randomIp }
+          headers: { 'X-Forwarded-For': randomIp },
+          signal: AbortSignal.timeout(12000)
         });
         if (res.ok) break;
       }
@@ -398,7 +400,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
       err?.code === 50013
         ? '\n\nBot butuh permission: **Create Public Threads**, **Send Messages in Threads**, **Send Messages**.'
         : '';
-    const msg = `Ada error: ${err?.message ?? 'unknown'}${hint}`;
+    const msg = scrub(`Ada error: ${err?.message ?? 'unknown'}${hint}`);
     try {
       if (interaction.deferred || interaction.replied) {
         await interaction.editReply({ content: msg.slice(0, 1900) });

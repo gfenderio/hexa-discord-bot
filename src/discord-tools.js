@@ -1,3 +1,5 @@
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import {
   ActionRowBuilder,
   AttachmentBuilder,
@@ -17,6 +19,52 @@ import {
   fetchGoogleCalendarEvents,
   listPersonalReminders
 } from './reminders.js';
+
+function isPrivateIp(ip) {
+  if (!ip) return true;
+  if (net.isIPv4(ip)) {
+    const [a, b] = ip.split('.').map(Number);
+    if (a === 10 || a === 127 || a === 0) return true;
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    return false;
+  }
+  const lower = ip.toLowerCase();
+  return (
+    lower === '::1' ||
+    lower === '::' ||
+    lower.startsWith('fc') ||
+    lower.startsWith('fd') ||
+    lower.startsWith('fe80') ||
+    lower.startsWith('::ffff:127.') ||
+    lower.startsWith('::ffff:10.') ||
+    lower.startsWith('::ffff:169.254.') ||
+    lower.startsWith('::ffff:192.168.')
+  );
+}
+
+// Proteksi SSRF: hanya izinkan HTTP/HTTPS ke host publik (tolak localhost/IP privat/metadata).
+async function assertSafePublicUrl(rawUrl) {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Hanya protokol http/https yang diizinkan.');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('Akses ke host lokal/internal diblokir.');
+  }
+  if (net.isIP(host)) {
+    if (isPrivateIp(host)) throw new Error('Akses ke alamat IP privat/lokal diblokir.');
+    return parsed.href;
+  }
+  const records = await dns.lookup(host, { all: true });
+  if (!records.length || records.some((r) => isPrivateIp(r.address))) {
+    throw new Error('Host mengarah ke alamat IP privat/internal dan diblokir.');
+  }
+  return parsed.href;
+}
 
 export const MB01_TOOLS_DECLARATION = [
   {
@@ -608,7 +656,8 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
 
           for (const imgUrl of sortedUrls) {
             try {
-              const r = await fetch(imgUrl, { headers, signal: AbortSignal.timeout(6000) });
+              const safeImgUrl = await assertSafePublicUrl(imgUrl);
+              const r = await fetch(safeImgUrl, { headers, signal: AbortSignal.timeout(6000) });
               const ct = (r.headers.get('content-type') || '').toLowerCase();
               if (!r.ok || !ct.startsWith('image/')) continue;
               const ab = await r.arrayBuffer();
@@ -802,7 +851,8 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
 
       case 'read_url': {
         try {
-          const res = await fetch(args.url, {
+          const safeUrl = await assertSafePublicUrl(args.url);
+          const res = await fetch(safeUrl, {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
             signal: AbortSignal.timeout(8000)
           });

@@ -1,7 +1,10 @@
 {
-  "id": "2026-12-06-5",
-  "title": "Tampilan Embed /keys Lebih Ringkas & Bersih",
+  "id": "2026-12-06-6",
+  "title": "Security Hardening Menyeluruh",
   "items": [
-    "Merapikan tampilan embed `/keys` tanpa embel-embel Stand — langsung menampilkan `Key #1..#5`, status, progress bar kuota harian, token, RPM, dan waktu aktif terakhir."
+    "**Webhook fail-closed & anti-SSRF:** `/github-webhook` sekarang menolak semua request jika `GITHUB_WEBHOOK_SECRET` belum diset (min 16 karakter), memvalidasi URL commit hanya ke `https://github.com`, dan membatasi payload maks 256 KB.",
+    "**Proteksi SSRF di `read_url` & `search_image`:** memblokir akses ke `localhost`, IP privat RFC1918, dan alamat metadata internal.",
+    "**Anti Prompt Injection lintas member:** pesan riwayat dari member non-owner di channel ditandai sebagai data konteks saja (bukan perintah).",
+    "**Anti mass-ping:** memblokir `@everyone` / `@here` / role mention massal pada balasan bot, serta menambah timeout & batas 8 MB pada fetch lampiran."
   ]
 }
