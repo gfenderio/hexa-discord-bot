@@ -1,7 +1,8 @@
 {
-  "id": "2026-12-06-12",
-  "title": "Fix Penguncian Privat #bot-logs (OverwriteType)",
+  "id": "2026-12-06-13",
+  "title": "Tone Jawaban Lebih Membantu & Fix Kebocoran Footer Status",
   "items": [
-    "Memperbaiki `ensureOpsChannelPrivate()` agar menyertakan `OverwriteType.Role` dan `OverwriteType.Member` eksplisit sehingga `#bot-logs` langsung terkunci privat (hanya Owner & Moody Blues) bahkan saat cold boot tanpa cache member."
+    "Memperbarui prompt kepribadian Moody Blues agar tetap tenang, tajam, dan tidak lebay, namun jauh lebih membantu, terstruktur, dan praktis untuk pertanyaan pengetahuan/tips (tidak lagi ketus atau apatis).",
+    "Memfilter pesan footer `-# ✅ selesai ...` dari riwayat percakapan agar model tidak ikut meniru teks status di akhir jawabannya."
   ]
 }
