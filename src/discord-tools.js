@@ -450,35 +450,64 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
       }
       
       case 'search_web': {
+        const headers = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' };
+        const results = [];
+
+        // 1) Bing RSS: cepat, ringan, dan jauh lebih jarang kena CAPTCHA dari IP datacenter Heroku.
         try {
-          const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(args.query)}`, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
-          });
-          if (!res.ok) throw new Error(`Status ${res.status}`);
-          const html = await res.text();
-          const $ = cheerio.load(html);
-          const results = [];
-          $('.result').each((i, el) => {
-            if (i >= 5) return;
-            const title = $(el).find('.result__title').text().trim();
-            const url = $(el).find('.result__url').attr('href');
-            let actualUrl = url;
-            if (url && url.startsWith('//duckduckgo.com/l/?uddg=')) {
-              actualUrl = decodeURIComponent(url.split('uddg=')[1].split('&')[0]);
-            }
-            const snippet = $(el).find('.result__snippet').text().trim();
-            if (title && snippet) results.push({ title, url: actualUrl, snippet });
-          });
-          return { success: true, results: results.length ? results : 'Tidak ada hasil.' };
+          const bingRes = await fetch(
+            `https://www.bing.com/search?format=rss&q=${encodeURIComponent(args.query)}`,
+            { headers, signal: AbortSignal.timeout(8000) }
+          );
+          if (bingRes.ok) {
+            const xml = await bingRes.text();
+            const $ = cheerio.load(xml, { xmlMode: true });
+            $('item').each((i, el) => {
+              if (i >= 5) return;
+              const title = $(el).find('title').text().trim();
+              const url = $(el).find('link').text().trim();
+              const snippet = $(el).find('description').text().trim();
+              if (title && snippet) results.push({ title, url, snippet });
+            });
+          }
         } catch (e) {
-          return { error: e.message };
+          console.warn('[search_web] Bing RSS fallback:', e.message);
         }
+
+        // 2) Fallback ke DuckDuckGo HTML jika Bing kosong.
+        if (results.length === 0) {
+          try {
+            const res = await fetch(
+              `https://html.duckduckgo.com/html/?q=${encodeURIComponent(args.query)}`,
+              { headers, signal: AbortSignal.timeout(8000) }
+            );
+            if (!res.ok) throw new Error(`Status ${res.status}`);
+            const html = await res.text();
+            const $ = cheerio.load(html);
+            $('.result').each((i, el) => {
+              if (i >= 5) return;
+              const title = $(el).find('.result__title').text().trim();
+              const url = $(el).find('.result__url').attr('href');
+              let actualUrl = url;
+              if (url && url.startsWith('//duckduckgo.com/l/?uddg=')) {
+                actualUrl = decodeURIComponent(url.split('uddg=')[1].split('&')[0]);
+              }
+              const snippet = $(el).find('.result__snippet').text().trim();
+              if (title && snippet) results.push({ title, url: actualUrl, snippet });
+            });
+          } catch (e) {
+            return { error: e.message };
+          }
+        }
+
+        return { success: true, results: results.length ? results : 'Tidak ada hasil.' };
       }
 
       case 'read_url': {
         try {
           const res = await fetch(args.url, {
-            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+            signal: AbortSignal.timeout(8000)
           });
           if (!res.ok) throw new Error(`Status ${res.status}`);
           const html = await res.text();
@@ -486,7 +515,7 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
           // Remove scripts, styles, navs
           $('script, style, nav, footer, header, aside, noscript, svg').remove();
           const text = $('body').text().replace(/\s+/g, ' ').trim();
-          return { success: true, text: text.slice(0, 8000) + (text.length > 8000 ? '...(terpotong)' : '') };
+          return { success: true, text: text.slice(0, 6000) + (text.length > 6000 ? '...(terpotong)' : '') };
         } catch (e) {
           return { error: e.message };
         }

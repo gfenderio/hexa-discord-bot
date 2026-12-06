@@ -8,8 +8,15 @@ import { openai } from './ai.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const HISTORY_FETCH_LIMIT = 80;
-const MAX_TOOL_ITERATIONS = 8;
+const HISTORY_FETCH_LIMIT = 40;
+const MAX_TOOL_ITERATIONS = 5;
+
+let cachedSkills = '';
+try {
+  cachedSkills = fs.readFileSync(path.join(__dirname, '..', 'skills', 'skills.md'), 'utf-8');
+} catch (e) {
+  console.error('Failed to load skills:', e.message);
+}
 
 export { openai };
 
@@ -76,36 +83,48 @@ const MODEL_ALIASES = {
   argon: 'gemini-4-argon'
 };
 
+async function setReaction(sourceMessage, addEmoji, removeEmoji = null) {
+  if (!sourceMessage) return;
+  try {
+    if (removeEmoji) {
+      const botId = sourceMessage.client?.user?.id;
+      const reaction = sourceMessage.reactions.cache.get(removeEmoji);
+      if (reaction && botId) await reaction.users.remove(botId).catch(() => {});
+    }
+    if (addEmoji) {
+      await sourceMessage.react(addEmoji).catch(() => {});
+    }
+  } catch { /* ignore missing reaction permission */ }
+}
+
 export async function handleMB01Message({
   thread,
   messageText,
   messageAttachments,
   aiModel = 'flash',
   topic = 'mb01',
+  sourceMessage = null,
   replyToMessage = null,
   historyLimit = HISTORY_FETCH_LIMIT
 }) {
+  const reactTarget = sourceMessage || replyToMessage;
+  let statusMsg = null;
+  let succeeded = false;
+
   try {
+    await setReaction(reactTarget, '⏳');
     await thread.sendTyping();
 
     // Fetch history dynamically (newest first; drop the triggering message since it's appended below)
     const messages = await thread.messages.fetch({ limit: historyLimit });
-    if (replyToMessage && messages.has(replyToMessage.id)) {
-      messages.delete(replyToMessage.id);
+    if (reactTarget && messages.has(reactTarget.id)) {
+      messages.delete(reactTarget.id);
     } else if (messages.size > 0) {
       messages.delete(messages.firstKey());
     }
     const sorted = [...messages.values()].reverse();
 
     const history = [];
-    
-    // System Instruction
-    let additionalSkills = '';
-    try {
-      additionalSkills = fs.readFileSync(path.join(__dirname, '..', 'skills', 'skills.md'), 'utf-8');
-    } catch (e) { 
-      console.error('Failed to load skills:', e.message);
-    }
 
     history.push({
       role: 'system',
@@ -114,23 +133,29 @@ Karakteristikmu:
 - Sangat profesional, berwawasan luas, dan langsung ke poin permasalahan (to-the-point).
 - Bisa membantu hal teknis seperti programming, mengatur server Discord via fungsi, atau sekadar menjawab pertanyaan.
 - Gunakan bahasa Indonesia baku namun tetap santai (tidak kaku).
+- Efisien dalam memakai tool: jangan mengulang \`search_web\` lebih dari 2 kali untuk pertanyaan yang sama; jika sudah cukup data atau pencarian gagal, langsung jawab dengan ringkas dan jelas.
 Batasi panjang jawaban agar tidak melebihi 1800 karakter supaya pas di Discord.
 
-${additionalSkills}`
+${cachedSkills}`
     });
 
-    for (const msg of sorted) {
+    const recentImgCutoff = Math.max(0, sorted.length - 3);
+    for (let idx = 0; idx < sorted.length; idx++) {
+      const msg = sorted[idx];
       if (msg.system) continue;
       const text = msg.content?.trim() ?? '';
-      
-      const msgAttachments = msg.attachments ? [...msg.attachments.values()].filter(a => a.contentType?.startsWith('image/')) : [];
+
+      const msgAttachments =
+        idx >= recentImgCutoff && msg.attachments
+          ? [...msg.attachments.values()].filter(a => a.contentType?.startsWith('image/'))
+          : [];
       if (!text && msgAttachments.length === 0) continue;
-      
+
       if (text.startsWith('/') || text.startsWith('!')) continue;
       if (msg.author.bot && /^[🔧⏳⚠️🌐🔑❌🔄🛑]/.test(text)) continue;
 
       const role = msg.author.bot ? 'assistant' : 'user';
-      
+
       let content = [];
       if (text) {
         content.push({ type: 'text', text });
@@ -138,7 +163,7 @@ ${additionalSkills}`
 
       for (const att of msgAttachments) {
         try {
-          const res = await fetch(att.url);
+          const res = await fetch(att.url, { signal: AbortSignal.timeout(8000) });
           if (res.ok) {
             const buffer = Buffer.from(await res.arrayBuffer());
             content.push({
@@ -203,6 +228,7 @@ ${additionalSkills}`
     }
 
     const modelToUse = MODEL_ALIASES[aiModel] || aiModel;
+    const reasoningEffort = aiModel === 'pro' ? 'medium' : 'low';
 
     let typingInterval = null;
     try {
@@ -214,61 +240,78 @@ ${additionalSkills}`
       let iterations = 0;
       while (iterations < MAX_TOOL_ITERATIONS) {
         iterations++;
-        let response;
-        response = await openai.chat.completions.create({
+        const response = await openai.chat.completions.create({
           model: modelToUse,
+          reasoning_effort: reasoningEffort,
           messages: history,
           tools: MB01_TOOLS_DECLARATION,
-          tool_choice: "auto",
-          temperature: 0.8
+          tool_choice: 'auto',
+          temperature: 0.7
         });
 
-      const message = response.choices[0].message;
-      history.push(message);
+        const message = response.choices[0].message;
+        history.push(message);
 
-      if (message.content) {
-        const text = discordizeMarkdown(message.content);
-        if (text) {
-          await sendReplyChunks(thread, text, replyToMessage);
-          replyToMessage = null; // hanya reply pada respons pertama
-        }
-      }
-
-      if (message.tool_calls && message.tool_calls.length > 0) {
-        const toolNames = message.tool_calls.map(c => `\`${c.function.name}\``).join(', ');
-        try { await thread.send(`🔧 *Menjalankan tool: ${toolNames}*`); } catch { /* ignore */ }
-
-        for (const toolCall of message.tool_calls) {
-          console.log(`[MB01] Executing tool: ${toolCall.function.name}`);
-          let toolResult;
-          try {
-            const args = JSON.parse(toolCall.function.arguments);
-            toolResult = await executeMB01Tool(toolCall.function.name, args, { guild: thread.guild, thread });
-          } catch (e) {
-            console.error(`Tool error [${toolCall.function.name}]:`, e);
-            toolResult = { error: `Failed to execute: ${e.message}` };
+        if (message.content) {
+          const text = discordizeMarkdown(message.content);
+          if (text) {
+            if (statusMsg) {
+              await statusMsg.delete().catch(() => {});
+              statusMsg = null;
+            }
+            await sendReplyChunks(thread, text, replyToMessage);
+            replyToMessage = null; // hanya reply pada respons pertama
           }
-          
-          history.push({
-            role: 'tool',
-            tool_call_id: toolCall.id,
-            content: JSON.stringify(toolResult)
-          });
         }
-      } else {
-        break; // No more tool calls, exit loop
+
+        if (message.tool_calls && message.tool_calls.length > 0) {
+          const toolNames = message.tool_calls.map(c => `\`${c.function.name}\``).join(', ');
+          const statusText = `🔧 *Menjalankan tool: ${toolNames}...*`;
+          try {
+            if (statusMsg) {
+              await statusMsg.edit(statusText);
+            } else {
+              statusMsg = await thread.send(statusText);
+            }
+          } catch { /* ignore */ }
+
+          const results = await Promise.all(
+            message.tool_calls.map(async (toolCall) => {
+              console.log(`[MB01] Executing tool: ${toolCall.function.name}`);
+              let toolResult;
+              try {
+                const args = JSON.parse(toolCall.function.arguments);
+                toolResult = await executeMB01Tool(toolCall.function.name, args, { guild: thread.guild, thread });
+              } catch (e) {
+                console.error(`Tool error [${toolCall.function.name}]:`, e);
+                toolResult = { error: `Failed to execute: ${e.message}` };
+              }
+              return {
+                role: 'tool',
+                tool_call_id: toolCall.id,
+                content: JSON.stringify(toolResult)
+              };
+            })
+          );
+          history.push(...results);
+        } else {
+          succeeded = true;
+          break; // No more tool calls, exit loop
+        }
       }
-    }
-    
-    if (iterations >= MAX_TOOL_ITERATIONS) {
-      await thread.send(`⚠️ *Batas iterasi tool (${MAX_TOOL_ITERATIONS}) tercapai.*`);
-    }
+
+      if (iterations >= MAX_TOOL_ITERATIONS && !succeeded) {
+        await thread.send(`⚠️ *Batas iterasi tool (${MAX_TOOL_ITERATIONS}) tercapai.*`);
+      }
     } finally {
       if (typingInterval) clearInterval(typingInterval);
+      if (statusMsg) await statusMsg.delete().catch(() => {});
     }
 
+    await setReaction(reactTarget, '✅', '⏳');
   } catch (error) {
     console.error('❌ Error Moody Blues AI:', error);
+    await setReaction(reactTarget, '❌', '⏳');
     await thread.send(diagnoseError(error)).catch(() => {});
   }
 }

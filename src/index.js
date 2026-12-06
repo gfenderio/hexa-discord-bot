@@ -450,7 +450,8 @@ client.on(Events.MessageCreate, async (message) => {
           messageText: text,
           messageAttachments: message.attachments,
           aiModel: metaMb01.model || 'flash',
-          topic: metaMb01.topic
+          topic: metaMb01.topic,
+          sourceMessage: message
         });
         return;
       }
