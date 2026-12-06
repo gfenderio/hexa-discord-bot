@@ -212,6 +212,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
         const { getKeyPoolStatus } = await import('./ai.js');
         const pool = getKeyPoolStatus();
 
+        const totalReqToday = pool.keys.reduce((s, k) => s + (k.todayReq || 0), 0);
+        const totalTokToday = pool.keys.reduce((s, k) => s + (k.todayTokens || 0), 0);
+        const fmtTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
+
         const embed = new EmbedBuilder()
           .setTitle('🛰️ Gemini Gateway: Moody Blues Key Pool')
           .setColor(0x0F172A)
@@ -219,11 +223,11 @@ client.on(Events.InteractionCreate, async (interaction) => {
             [
               `**🟢 Gateway Status:** \`${pool.total > 0 ? 'ONLINE' : 'NO KEYS'}\``,
               `⚖️ **Routing System:** Round-robin balancing with proactive rate-limit bypass`,
-              `📊 **Total Key Pool:** \`${pool.total}\` Stands`,
+              `📊 **Total Pemakaian (${pool.quotaDate} PT):** \`${totalReqToday}\` req • \`${fmtTok(totalTokToday)}\` tokens • \`${pool.total}\` Stands`,
               `​`
             ].join('\n')
           )
-          .setFooter({ text: 'Key Pool Monitor • Moody Blues' })
+          .setFooter({ text: `Kuota tersimpan di Postgres • Reset harian 00:00 PT (~15:00 WIB) • Est. limit ${pool.dailyLimit} req/key` })
           .setTimestamp();
 
         if (pool.total === 0) {
@@ -240,8 +244,10 @@ client.on(Events.InteractionCreate, async (interaction) => {
                 : `🔴 **Rate Limited** *(pulih <t:${Math.round(key.cooldownUntil / 1000)}:R>)*`)
               : (key.index === pool.nextIndex ? '🟢 **Active (Next in line)**' : '🟢 **Active (Ready)**');
 
-            const filled = Math.round(key.successRate / 10);
-            const bar = '🟩'.repeat(filled) + '🟥'.repeat(10 - filled);
+            const pctUsed = Math.min(100, (key.todayReq / pool.dailyLimit) * 100);
+            const usedBlocks = Math.min(10, Math.round(pctUsed / 10));
+            const usedIcon = pctUsed >= 85 ? '🟥' : (pctUsed >= 60 ? '🟨' : '🟦');
+            const quotaBar = usedIcon.repeat(usedBlocks) + '⬜'.repeat(10 - usedBlocks);
 
             const lastUsedText = key.lastUsedAt
               ? `<t:${Math.round(key.lastUsedAt / 1000)}:R>`
@@ -251,8 +257,8 @@ client.on(Events.InteractionCreate, async (interaction) => {
               name: `🎭 Stand Key #${key.index + 1}: **${key.name}**`,
               value: [
                 `• **Status:** ${statusText}`,
-                `• **Accuracy:** \`${key.successRate.toFixed(1)}%\` (${bar}) — ${key.ok} ok / ${key.fail} gagal`,
-                `• **Last Active:** ${lastUsedText}`
+                `• **Kuota Hari Ini:** \`${key.todayReq}/${pool.dailyLimit}\` req (${quotaBar} \`${pctUsed.toFixed(1)}%\`)`,
+                `• **Tokens & RPM:** \`${fmtTok(key.todayTokens)} tok\` • \`${key.rpm} RPM\` • \`${key.ok} ok / ${key.fail} gagal\` • ${lastUsedText}`
               ].join('\n'),
               inline: false
             });

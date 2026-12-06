@@ -9,14 +9,45 @@
 // - key yang kena 429 diistirahatkan sebentar, request lompat ke key berikutnya
 import OpenAI from 'openai';
 import { ENV } from './env.js';
+import { readDb, withDb } from './storage.js';
 
 // Nama Stand, biar tampilan /keys tetap seperti dulu.
 const STAND_NAMES = ['Highway Star', 'Metallica', 'Diver Down', 'Weather Report', 'Catch the Rainbow'];
 
 const COOLDOWN_DEFAULT_MS = 60_000;
 const COOLDOWN_AUTH_MS = 60 * 60_000;
+const DAILY_LIMIT_DEFAULT = Number(process.env.GEMINI_DAILY_LIMIT) || 1000;
 
 const isGoogleEndpoint = ENV.AI_BASE_URL.includes('generativelanguage.googleapis.com');
+
+// Kuota harian gratis Gemini API reset tiap tengah malam waktu Pacific (America/Los_Angeles).
+function quotaDateKey() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+}
+
+function readDailyBucket(index) {
+  const date = quotaDateKey();
+  const usage = readDb().keyUsage;
+  if (!usage || usage.date !== date) return { req: 0, tokens: 0, ok: 0, fail: 0 };
+  return usage.byIndex?.[String(index)] || { req: 0, tokens: 0, ok: 0, fail: 0 };
+}
+
+function recordUsage(index, { ok, tokens = 0 }) {
+  const date = quotaDateKey();
+  withDb((db) => {
+    if (!db.keyUsage || db.keyUsage.date !== date) {
+      db.keyUsage = { date, byIndex: {} };
+    }
+    const k = String(index);
+    const cur = db.keyUsage.byIndex[k] || { req: 0, tokens: 0, ok: 0, fail: 0 };
+    cur.req += 1;
+    cur.tokens += Number(tokens) || 0;
+    if (ok) cur.ok += 1;
+    else cur.fail += 1;
+    db.keyUsage.byIndex[k] = cur;
+    return db;
+  });
+}
 
 const pool = ENV.GEMINI_API_KEYS.map((apiKey, i) => ({
   name: STAND_NAMES[i] || `Key #${i + 1}`,
@@ -27,8 +58,7 @@ const pool = ENV.GEMINI_API_KEYS.map((apiKey, i) => ({
   lastError: null,
   cooldownUntil: 0,
   cooldownReason: null,
-  ok: 0,
-  fail: 0
+  recentTimestamps: []
 }));
 
 let cursor = 0;
@@ -75,21 +105,26 @@ async function createCompletion(params) {
 
   // Satu putaran penuh: tiap key dicoba paling banyak sekali per request.
   for (let attempt = 0; attempt < pool.length; attempt++) {
-    const entry = pool[(cursor + attempt) % pool.length];
+    const idx = (cursor + attempt) % pool.length;
+    const entry = pool[idx];
     if (entry.cooldownUntil > now()) continue;
 
     try {
       const res = await entry.client.chat.completions.create(body);
-      entry.lastUsedAt = now();
+      const ts = now();
+      entry.lastUsedAt = ts;
       entry.lastError = null;
       entry.cooldownReason = null;
-      entry.ok++;
-      cursor = (cursor + attempt + 1) % pool.length;
+      entry.recentTimestamps.push(ts);
+      entry.recentTimestamps = entry.recentTimestamps.filter((t) => ts - t < 60_000);
+      recordUsage(idx, { ok: true, tokens: res?.usage?.total_tokens || 0 });
+      cursor = (idx + 1) % pool.length;
       return res;
     } catch (err) {
-      entry.lastUsedAt = now();
+      const ts = now();
+      entry.lastUsedAt = ts;
       entry.lastError = err?.message || String(err);
-      entry.fail++;
+      recordUsage(idx, { ok: false, tokens: 0 });
       lastErr = err;
 
       if (!isWorthRetrying(err)) throw err;
@@ -124,10 +159,14 @@ export function getKeyPoolStatus() {
   const now = Date.now();
   return {
     baseURL: ENV.AI_BASE_URL,
+    quotaDate: quotaDateKey(),
+    dailyLimit: DAILY_LIMIT_DEFAULT,
     total: pool.length,
     nextIndex: pool.length ? cursor % pool.length : 0,
     keys: pool.map((e, i) => {
-      const total = e.ok + e.fail;
+      const daily = readDailyBucket(i);
+      const total = daily.ok + daily.fail;
+      const rpm = e.recentTimestamps.filter((t) => now - t < 60_000).length;
       return {
         index: i,
         name: e.name,
@@ -136,9 +175,12 @@ export function getKeyPoolStatus() {
         cooldownReason: e.cooldownUntil > now ? e.cooldownReason : null,
         lastUsedAt: e.lastUsedAt,
         lastError: e.lastError,
-        ok: e.ok,
-        fail: e.fail,
-        successRate: total === 0 ? 100 : (e.ok / total) * 100
+        ok: daily.ok,
+        fail: daily.fail,
+        todayReq: daily.req,
+        todayTokens: daily.tokens,
+        rpm,
+        successRate: total === 0 ? 100 : (daily.ok / total) * 100
       };
     })
   };
