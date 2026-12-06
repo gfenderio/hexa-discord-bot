@@ -220,7 +220,9 @@ client.on(Events.InteractionCreate, async (interaction) => {
         } else {
           for (const key of pool.keys) {
             const statusText = key.rateLimited
-              ? `🔴 **Rate Limited** *(pulih <t:${Math.round(key.cooldownUntil / 1000)}:R>)*`
+              ? (key.cooldownReason === 'auth'
+                ? `⛔ **Key Error (401/403)** *(dilewati <t:${Math.round(key.cooldownUntil / 1000)}:R>)*`
+                : `🔴 **Rate Limited** *(pulih <t:${Math.round(key.cooldownUntil / 1000)}:R>)*`)
               : (key.index === pool.nextIndex ? '🟢 **Active (Next in line)**' : '🟢 **Active (Ready)**');
 
             const filled = Math.round(key.successRate / 10);

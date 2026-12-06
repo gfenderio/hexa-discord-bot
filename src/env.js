@@ -16,8 +16,9 @@ export const ENV = {
   AI_BASE_URL: process.env.AI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/',
   // Kolam key yang dipakai bergantian. Satu key pun boleh, lewat GEMINI_API_KEY.
   GEMINI_API_KEYS: (process.env.GEMINI_API_KEYS || process.env.GEMINI_API_KEY || '')
+    .replace(/^["']|["']$/g, '')
     .split(',')
-    .map((k) => k.trim())
+    .map((k) => k.trim().replace(/^["']|["']$/g, ''))
     .filter(Boolean)
 };
 

@@ -14,6 +14,7 @@ import { ENV } from './env.js';
 const STAND_NAMES = ['Highway Star', 'Metallica', 'Diver Down', 'Weather Report', 'Catch the Rainbow'];
 
 const COOLDOWN_DEFAULT_MS = 60_000;
+const COOLDOWN_AUTH_MS = 60 * 60_000;
 
 const isGoogleEndpoint = ENV.AI_BASE_URL.includes('generativelanguage.googleapis.com');
 
@@ -25,6 +26,7 @@ const pool = ENV.GEMINI_API_KEYS.map((apiKey, i) => ({
   lastUsedAt: null,
   lastError: null,
   cooldownUntil: 0,
+  cooldownReason: null,
   ok: 0,
   fail: 0
 }));
@@ -42,10 +44,15 @@ function isRateLimit(err) {
   return err?.status === 429 || /\b429\b/.test(err?.message || '');
 }
 
-// Selain 429, hanya gangguan sementara di sisi server yang layak dicoba ke key
-// lain. Prompt yang salah bentuk akan gagal di semua key, jadi langsung dilempar.
+function isKeyAuthError(err) {
+  return err?.status === 401 || err?.status === 403;
+}
+
+// Selain 429, gangguan sementara di sisi server dan error auth/permission per-key
+// (401/403) layak dicoba ke key lain. Prompt yang salah bentuk (400) akan gagal
+// di semua key, jadi langsung dilempar.
 function isWorthRetrying(err) {
-  if (isRateLimit(err)) return true;
+  if (isRateLimit(err) || isKeyAuthError(err)) return true;
   const status = err?.status;
   if (typeof status === 'number' && status >= 500) return true;
   return ['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'].includes(err?.code);
@@ -75,6 +82,7 @@ async function createCompletion(params) {
       const res = await entry.client.chat.completions.create(body);
       entry.lastUsedAt = now();
       entry.lastError = null;
+      entry.cooldownReason = null;
       entry.ok++;
       cursor = (cursor + attempt + 1) % pool.length;
       return res;
@@ -85,8 +93,13 @@ async function createCompletion(params) {
       lastErr = err;
 
       if (!isWorthRetrying(err)) throw err;
-      if (isRateLimit(err)) {
+      if (isKeyAuthError(err)) {
+        entry.cooldownUntil = now() + COOLDOWN_AUTH_MS;
+        entry.cooldownReason = 'auth';
+        console.warn(`[AI] Key "${entry.name}" kena ${err.status} (${entry.lastError}), dilewati selama 1 jam.`);
+      } else if (isRateLimit(err)) {
         entry.cooldownUntil = now() + cooldownFor(err);
+        entry.cooldownReason = 'rate_limit';
         console.warn(`[AI] Key "${entry.name}" kena 429, diistirahatkan sampai ${new Date(entry.cooldownUntil).toISOString()}.`);
       }
     }
@@ -120,6 +133,7 @@ export function getKeyPoolStatus() {
         name: e.name,
         rateLimited: e.cooldownUntil > now,
         cooldownUntil: e.cooldownUntil,
+        cooldownReason: e.cooldownUntil > now ? e.cooldownReason : null,
         lastUsedAt: e.lastUsedAt,
         lastError: e.lastError,
         ok: e.ok,
