@@ -56,10 +56,16 @@ function diagnoseError(error) {
   return `❌ *Error: ${short || 'unknown'}*`;
 }
 
-async function sendLongMessage(thread, text) {
+async function sendReplyChunks(thread, text, replyToMessage = null) {
   const chunks = text.match(/[\s\S]{1,1900}/g) || [];
+  let replied = false;
   for (const chunk of chunks) {
-    await thread.send(chunk);
+    if (replyToMessage && !replied) {
+      await replyToMessage.reply(chunk);
+      replied = true;
+    } else {
+      await thread.send(chunk);
+    }
   }
 }
 
@@ -70,13 +76,25 @@ const MODEL_ALIASES = {
   argon: 'gemini-4-argon'
 };
 
-export async function handleMB01Message({ thread, messageText, messageAttachments, aiModel = 'flash', topic = 'mb01' }) {
+export async function handleMB01Message({
+  thread,
+  messageText,
+  messageAttachments,
+  aiModel = 'flash',
+  topic = 'mb01',
+  replyToMessage = null,
+  historyLimit = HISTORY_FETCH_LIMIT
+}) {
   try {
     await thread.sendTyping();
 
     // Fetch history dynamically (newest first; drop the triggering message since it's appended below)
-    const messages = await thread.messages.fetch({ limit: HISTORY_FETCH_LIMIT });
-    if (messages.size > 0) messages.delete(messages.firstKey());
+    const messages = await thread.messages.fetch({ limit: historyLimit });
+    if (replyToMessage && messages.has(replyToMessage.id)) {
+      messages.delete(replyToMessage.id);
+    } else if (messages.size > 0) {
+      messages.delete(messages.firstKey());
+    }
     const sorted = [...messages.values()].reverse();
 
     const history = [];
@@ -210,8 +228,10 @@ ${additionalSkills}`
 
       if (message.content) {
         const text = discordizeMarkdown(message.content);
-        if (text.length <= 2000) await thread.send(text);
-        else await sendLongMessage(thread, text);
+        if (text) {
+          await sendReplyChunks(thread, text, replyToMessage);
+          replyToMessage = null; // hanya reply pada respons pertama
+        }
       }
 
       if (message.tool_calls && message.tool_calls.length > 0) {

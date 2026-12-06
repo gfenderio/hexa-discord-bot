@@ -415,43 +415,69 @@ client.on(Events.MessageCreate, async (message) => {
   try {
     if (!enableMessageContent) return;
     if (!message.guildId) return;
-    if (!message.channel?.isThread?.()) return;
     if (message.author.bot) return;
     if (message.author.id !== OWNER_ID) return;
 
-    let metaMb01 = null;
-    withDb((db) => {
-      metaMb01 = db.mb01Threads?.[message.channelId] ?? null;
-      return db;
-    });
-    
-    if (!metaMb01) return;
+    // 1) Mode thread /mb01: semua pesan di thread langsung dijawab tanpa perlu tag
+    if (message.channel?.isThread?.()) {
+      let metaMb01 = null;
+      withDb((db) => {
+        metaMb01 = db.mb01Threads?.[message.channelId] ?? null;
+        return db;
+      });
 
-    const text = message.content?.trim() ?? '';
-    const hasAttachments = message.attachments.size > 0;
-    if (!text && !hasAttachments) return;
+      if (metaMb01) {
+        const text = message.content?.trim() ?? '';
+        const hasAttachments = message.attachments.size > 0;
+        if (!text && !hasAttachments) return;
 
-    if (text.toLowerCase() === 'stop') {
-      await message.reply('🛑 **Menutup sesi...** Thread ini akan dihapus otomatis dalam 5 detik agar server tetap bersih dan rapi.');
-      setTimeout(async () => {
-        try {
-          await message.channel.delete('Sesi ditutup oleh user mengetik stop');
-        } catch (err) {
-          console.error('⚠️ Gagal menghapus thread:', err);
+        if (text.toLowerCase() === 'stop') {
+          await message.reply('🛑 **Menutup sesi...** Thread ini akan dihapus otomatis dalam 5 detik agar server tetap bersih dan rapi.');
+          setTimeout(async () => {
+            try {
+              await message.channel.delete('Sesi ditutup oleh user mengetik stop');
+            } catch (err) {
+              console.error('⚠️ Gagal menghapus thread:', err);
+            }
+          }, 5000);
+          return;
         }
-      }, 5000);
+
+        await handleMB01Message({
+          thread: message.channel,
+          messageText: text,
+          messageAttachments: message.attachments,
+          aiModel: metaMb01.model || 'flash',
+          topic: metaMb01.topic
+        });
+        return;
+      }
+    }
+
+    // 2) Mode tag langsung (@Moody Blues <pertanyaan>) di channel mana pun
+    const botId = client.user?.id;
+    if (!botId) return;
+    if (!message.mentions.has(botId, { ignoreEveryone: true, ignoreRoles: true })) return;
+
+    const cleanText = (message.content ?? '')
+      .replace(new RegExp(`<@!?${botId}>`, 'g'), '')
+      .trim();
+    const hasAttachments = message.attachments.size > 0;
+
+    if (!cleanText && !hasAttachments) {
+      await message.reply('Ada yang bisa dibantu? Tag saya diikuti pertanyaanmu, atau pakai `/mb01` untuk sesi thread.');
       return;
     }
 
-    if (metaMb01) {
-      await handleMB01Message({
-        thread: message.channel,
-        messageText: text,
-        messageAttachments: message.attachments,
-        aiModel: metaMb01.model || 'flash',
-        topic: metaMb01.topic
-      });
-    }
+    await handleMB01Message({
+      thread: message.channel,
+      messageText: cleanText,
+      messageAttachments: message.attachments,
+      aiModel: 'flash',
+      topic: 'mention',
+      replyToMessage: message,
+      historyLimit: 15
+    });
   } catch (e) {
     console.error(e);
   }

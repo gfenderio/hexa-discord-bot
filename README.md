@@ -9,7 +9,7 @@ Bot Discord internal untuk produktivitas tim & "markas" startup di server Discor
 - `/mb01 [model]` — panggil AI Assistant (membuat thread; `flash`/`lite`/`pro`)
 
 ### Fitur lain
-- **AI Assistant (mb01):** chat di dalam thread, mengingat percakapan, mendukung gambar & lampiran teks, serta tool manajemen server Discord, web search, baca URL, transkrip YouTube, dan generate gambar. Request AI menembak langsung ke Gemini dengan rotasi 5 API key (`src/ai.js`). Ketik `stop` untuk menutup sesi. Butuh **Message Content Intent** + `ENABLE_MESSAGE_CONTENT=1` untuk mode chat tanpa command.
+- **AI Assistant (mb01):** bisa dipakai lewat `/mb01` (membuat thread khusus, ketik `stop` untuk menutup) **atau langsung tag `@Moody Blues <pertanyaan>` di channel mana pun**. Mendukung riwayat percakapan, gambar & lampiran teks, serta tool manajemen server Discord, web search, baca URL, transkrip YouTube, dan generate gambar. Request AI menembak langsung ke Gemini dengan rotasi 5 API key (`src/ai.js`). Butuh **Message Content Intent** + `ENABLE_MESSAGE_CONTENT=1`.
 - **Sports Reminder:** jadwal F1, Moto3, Liverpool, dan Timnas Indonesia dari API terstruktur gratis (cek harian 00:15 WIB + startup), pengingat H-15 menit ke Discord.
 - **GitHub Webhook Auto Code Review:** endpoint `POST /github-webhook` dengan review otomatis oleh Gemini Pro (opsional verifikasi `GITHUB_WEBHOOK_SECRET`), serta healthcheck di `GET /health`.
 
