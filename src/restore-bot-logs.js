@@ -2,10 +2,16 @@
 // 1. Kunci permission #bot-logs privat (khusus Owner & Bot)
 // 2. Bersihkan chat obrolan lama di #bot-logs
 // 3. Posting ulang seluruh riwayat Release Notes (2026-12-06-1 s/d 2026-12-06-10) dalam rich embed
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Client, GatewayIntentBits } from 'discord.js';
 import { ENV } from './env.js';
 import { initStorage } from './storage.js';
 import { buildChangelogEmbed, ensureOpsChannelPrivate, getOpsChannel } from './ops-log.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const PAST_RELEASES = [
   {
@@ -55,7 +61,8 @@ client.once('ready', async () => {
       await ch.bulkDelete(fetched, true).catch(() => {});
     }
 
-    for (const rel of PAST_RELEASES) {
+    const latest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'changelog.json'), 'utf8'));
+    for (const rel of [...PAST_RELEASES, latest]) {
       await ch.send({ embeds: [buildChangelogEmbed(rel, client)] });
       console.log(`[RestoreLogs] Posted ${rel.id}`);
     }
