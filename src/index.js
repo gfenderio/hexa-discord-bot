@@ -9,10 +9,7 @@ import {
   Client,
   EmbedBuilder,
   Events,
-  GatewayIntentBits,
-  ModalBuilder,
-  TextInputBuilder,
-  TextInputStyle
+  GatewayIntentBits
 } from 'discord.js';
 import { ENV } from './env.js';
 import { initStorage, withDb } from './storage.js';
@@ -200,73 +197,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
     return;
   }
 
-  if (interaction.isModalSubmit()) {
-    if (interaction.customId !== 'standup_modal_v1') return;
-
-    await interaction.deferReply({ ephemeral: true });
-
-    const guildId = interaction.guildId ?? 'dm';
-    const done = interaction.fields.getTextInputValue('done').trim();
-    const doing = interaction.fields.getTextInputValue('doing').trim();
-    const blocker = interaction.fields.getTextInputValue('blocker').trim();
-    const eta = interaction.fields.getTextInputValue('eta').trim();
-
-    const createdAt = new Date().toISOString();
-    const createdBy = interaction.user.id;
-
-    let channelId = null;
-    let standupId = null;
-    withDb((db) => {
-      db.config ??= {};
-      db.config[guildId] ??= {};
-      channelId = db.config[guildId].standupChannelId ?? interaction.channelId;
-
-      db.standups ??= {};
-      db.standups[guildId] ??= [];
-      const nextId =
-        db.standups[guildId].reduce((m, s) => Math.max(m, s.id), 0) + 1;
-      standupId = nextId;
-      db.standups[guildId].push({
-        id: nextId,
-        done,
-        doing,
-        blocker,
-        eta,
-        createdAt,
-        createdBy
-      });
-      return db;
-    });
-
-    const embed = new EmbedBuilder()
-      .setTitle('🌅 Daily Standup')
-      .setColor(0x57F287)
-      .setAuthor({
-        name: interaction.user.username,
-        iconURL: interaction.user.displayAvatarURL()
-      })
-      .addFields(
-        { name: '✅ Done', value: done ? `> ${done.replace(/\n/g, '\n> ')}` : '> -', inline: false },
-        { name: '🚀 Doing', value: doing ? `> ${doing.replace(/\n/g, '\n> ')}` : '> -', inline: false },
-        { name: '🛑 Blocker', value: blocker ? `> ${blocker.replace(/\n/g, '\n> ')}` : '> -', inline: false },
-        { name: '⏱️ ETA', value: eta ? `\`${eta}\`` : '`Tidak ada`', inline: true }
-      )
-      .setFooter({ text: `Standup ID #${standupId}` })
-      .setTimestamp(new Date(createdAt));
-
-    try {
-      const channel = await client.channels.fetch(channelId);
-      if (channel && 'send' in channel) {
-        await channel.send({ embeds: [embed] });
-      }
-    } catch (e) {
-      console.error(e);
-    }
-
-    await interaction.editReply({ content: 'Standup terkirim.' });
-    return;
-  }
-
   if (!interaction.isChatInputCommand()) return;
 
   try {
@@ -342,54 +272,6 @@ client.on(Events.InteractionCreate, async (interaction) => {
     }
 
 
-
-    if (interaction.commandName === 'standup') {
-      const modal = new ModalBuilder()
-        .setCustomId('standup_modal_v1')
-        .setTitle('🌅 Daily Standup');
-
-      const done = new TextInputBuilder()
-        .setCustomId('done')
-        .setLabel('✅ Done (Kemarin/Baru selesai)')
-        .setPlaceholder('Contoh: Selesai setup VPS')
-        .setStyle(TextInputStyle.Paragraph)
-        .setRequired(false)
-        .setMaxLength(1000);
-
-      const doing = new TextInputBuilder()
-        .setCustomId('doing')
-        .setLabel('🚀 Doing (Fokus hari ini)')
-        .setPlaceholder('Contoh: Bikin fitur router')
-        .setStyle(TextInputStyle.Paragraph)
-        .setRequired(true)
-        .setMaxLength(1000);
-
-      const blocker = new TextInputBuilder()
-        .setCustomId('blocker')
-        .setLabel('🛑 Blocker (Hambatan)')
-        .setPlaceholder('Contoh: Belum ngerti auth')
-        .setStyle(TextInputStyle.Paragraph)
-        .setRequired(false)
-        .setMaxLength(1000);
-
-      const eta = new TextInputBuilder()
-        .setCustomId('eta')
-        .setLabel('⏱️ ETA (Perkiraan Selesai)')
-        .setPlaceholder('Contoh: Nanti malam')
-        .setStyle(TextInputStyle.Short)
-        .setRequired(false)
-        .setMaxLength(200);
-
-      modal.addComponents(
-        new ActionRowBuilder().addComponents(done),
-        new ActionRowBuilder().addComponents(doing),
-        new ActionRowBuilder().addComponents(blocker),
-        new ActionRowBuilder().addComponents(eta)
-      );
-
-      await interaction.showModal(modal);
-      return;
-    }
 
     if (interaction.commandName === 'mb01') {
       if (!interaction.inGuild()) {

@@ -128,6 +128,66 @@ export const MB01_TOOLS_DECLARATION = [
   {
     type: 'function',
     function: {
+      name: 'rename_channel',
+      description: 'Khusus Owner: ubah nama (dan opsional topic) satu channel teks, voice channel, atau kategori.',
+      parameters: {
+        type: 'object',
+        properties: {
+          channelId: { type: 'string', description: 'ID channel atau kategori' },
+          newName: { type: 'string', description: 'Nama baru (boleh pakai emoji/logo)' },
+          topic: { type: 'string', description: 'Topic/deskripsi channel baru (opsional, khusus text channel)' }
+        },
+        required: ['channelId', 'newName'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'rename_channels_bulk',
+      description: 'Khusus Owner: ubah nama banyak channel dan/atau kategori sekaligus dalam 1 panggilan.',
+      parameters: {
+        type: 'object',
+        properties: {
+          updates: {
+            type: 'array',
+            description: 'Daftar channel/kategori yang akan diubah namanya',
+            items: {
+              type: 'object',
+              properties: {
+                channelId: { type: 'string', description: 'ID channel/kategori' },
+                newName: { type: 'string', description: 'Nama baru' },
+                topic: { type: 'string', description: 'Topic baru (opsional)' }
+              },
+              required: ['channelId', 'newName'],
+              additionalProperties: false
+            }
+          }
+        },
+        required: ['updates'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'delete_channel',
+      description: 'Khusus Owner: hapus channel dari server.',
+      parameters: {
+        type: 'object',
+        properties: {
+          channelId: { type: 'string', description: 'ID channel yang akan dihapus' }
+        },
+        required: ['channelId'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'archive_channel',
       description: 'Arsipkan channel lama: sembunyikan dari publik (hanya bisa dilihat role captain/admin kamboja/admin), dan pindahkan ke kategori arsip.',
       parameters: {
@@ -496,18 +556,30 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
       case 'get_server_info': {
         const channels = await guild.channels.fetch();
         const roles = await guild.roles.fetch();
-        
-        const channelList = channels.map(c => ({
+
+        const validChannels = [...channels.values()].filter(Boolean);
+        const catNames = new Map(
+          validChannels
+            .filter((c) => c.type === ChannelType.GuildCategory)
+            .map((c) => [c.id, c.name])
+        );
+
+        const channelList = validChannels.map((c) => ({
           id: c.id,
           name: c.name,
-          type: c.type === ChannelType.GuildCategory ? 'category' : (c.type === ChannelType.GuildVoice ? 'voice' : 'text'),
-          parentId: c.parentId
+          type:
+            c.type === ChannelType.GuildCategory
+              ? 'category'
+              : c.type === ChannelType.GuildVoice
+                ? 'voice'
+                : 'text',
+          parentId: c.parentId || null,
+          parentName: c.parentId ? catNames.get(c.parentId) || null : null
         }));
 
-        const roleList = roles.map(r => ({
-          id: r.id,
-          name: r.name
-        }));
+        const roleList = [...roles.values()]
+          .filter(Boolean)
+          .map((r) => ({ id: r.id, name: r.name }));
 
         return {
           serverName: guild.name,
@@ -530,12 +602,61 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
       }
 
       case 'create_text_channel': {
+        if (!isOwner) return { error: 'Akses ditolak: khusus Owner.' };
         const chan = await guild.channels.create({
           name: args.name,
           type: ChannelType.GuildText,
           parent: args.categoryId || undefined
         });
         return { success: true, channelId: chan.id, name: chan.name };
+      }
+
+      case 'rename_channel': {
+        if (!isOwner) return { error: 'Akses ditolak: khusus Owner.' };
+        const ch = await guild.channels.fetch(args.channelId);
+        if (!ch) throw new Error('Channel tidak ditemukan.');
+        const oldName = ch.name;
+        const patch = { name: args.newName };
+        if (typeof args.topic === 'string' && ch.type === ChannelType.GuildText) {
+          patch.topic = args.topic;
+        }
+        await ch.edit(patch);
+        return { success: true, channelId: ch.id, oldName, newName: ch.name };
+      }
+
+      case 'rename_channels_bulk': {
+        if (!isOwner) return { error: 'Akses ditolak: khusus Owner.' };
+        const updates = Array.isArray(args.updates) ? args.updates.slice(0, 30) : [];
+        const results = [];
+        for (const item of updates) {
+          try {
+            const ch = await guild.channels.fetch(item.channelId);
+            if (!ch) {
+              results.push({ channelId: item.channelId, error: 'not found' });
+              continue;
+            }
+            const oldName = ch.name;
+            const patch = { name: item.newName };
+            if (typeof item.topic === 'string' && ch.type === ChannelType.GuildText) {
+              patch.topic = item.topic;
+            }
+            await ch.edit(patch);
+            results.push({ channelId: ch.id, oldName, newName: ch.name, ok: true });
+          } catch (e) {
+            results.push({ channelId: item.channelId, error: e.message });
+          }
+        }
+        const okCount = results.filter((r) => r.ok).length;
+        return { success: okCount > 0, updated: okCount, total: updates.length, results };
+      }
+
+      case 'delete_channel': {
+        if (!isOwner) return { error: 'Akses ditolak: khusus Owner.' };
+        const ch = await guild.channels.fetch(args.channelId);
+        if (!ch) throw new Error('Channel tidak ditemukan.');
+        const name = ch.name;
+        await ch.delete('Deleted by Owner via Moody Blues');
+        return { success: true, message: `Channel ${name} dihapus.` };
       }
 
       case 'archive_channel': {

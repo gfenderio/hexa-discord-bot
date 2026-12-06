@@ -8,13 +8,6 @@ export const COMMANDS = [
     .setDescription('Cek status 5 API Key Gemini (Stand Pool)'),
 
   new SlashCommandBuilder()
-    .setName('standup')
-    .setDescription('Daily standup: done/doing/blocker/eta')
-    .addSubcommand((s) =>
-      s.setName('post').setDescription('Isi standup via form (modal)')
-    ),
-
-  new SlashCommandBuilder()
     .setName('mb01')
     .setDescription('Panggil AI Chatbox Assistant untuk basecamp')
     .addStringOption((o) =>

@@ -1,8 +1,9 @@
 {
-  "id": "2026-12-06-9",
-  "title": "Tool Hapus Pesan Channel (Khusus Owner) & Fix Identitas Owner",
+  "id": "2026-12-06-10",
+  "title": "Fix get_server_info & Tambah Rename Channel Massal (Khusus Owner)",
   "items": [
-    "Menambahkan tool **`purge_messages`** khusus Owner (tidak bisa dipakai member tamu) untuk menghapus pesan di channel aktif hingga 100 pesan.",
-    "Memperbaiki tag identitas pengirim (`[OWNER (otorisasi penuh)]` vs `[Non-Owner]`) agar bot tidak salah mengenali Owner."
+    "Memperbaiki bug `get_server_info` yang gagal membaca daftar channel jika ada channel `null` dari Discord API, sekaligus menyertakan `parentName` (nama kategori).",
+    "Menambahkan tool khusus Owner: `rename_channel`, **`rename_channels_bulk`** (ubah nama banyak channel & kategori sekaligus dalam 1 perintah), dan `delete_channel`.",
+    "Menghapus slash command `/standup` yang sudah tidak digunakan."
   ]
 }
