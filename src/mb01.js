@@ -111,7 +111,12 @@ async function sendReplyChunks(thread, text, replyToMessage = null) {
   let replied = false;
   for (const chunk of chunks) {
     if (replyToMessage && !replied) {
-      await replyToMessage.reply({ content: chunk, allowedMentions });
+      try {
+        await replyToMessage.reply({ content: chunk, allowedMentions });
+      } catch {
+        // Jika pesan pemicu sudah terhapus (mis. oleh purge_messages), kirim biasa ke channel.
+        await thread.send({ content: chunk, allowedMentions });
+      }
       replied = true;
     } else {
       await thread.send({ content: chunk, allowedMentions });
@@ -140,6 +145,7 @@ const STEP_LABELS = {
   find_member: 'cari member server',
   generate_image: 'buat gambar',
   get_server_info: 'cek info server',
+  purge_messages: 'hapus pesan channel',
   get_api_pool_status: 'cek kolam API key',
   get_9router_models: 'cek daftar model',
   set_9router_model: 'ganti model'
@@ -181,7 +187,7 @@ async function setReaction(sourceMessage, addEmoji, removeEmoji = null) {
   } catch { /* ignore missing reaction permission */ }
 }
 
-const SERVER_OR_CODE_RE = /\b(channel|kategori|category|role|arsip|archive|server|rename|key|model|kode|code|bug|error|css|html|react|kotlin|android|python|script|api|sql|docker|git)\b/i;
+const SERVER_OR_CODE_RE = /\b(channel|kategori|category|role|arsip|archive|server|rename|hapus|clear|purge|bersihkan|pesan|chat|key|model|kode|code|bug|error|css|html|react|kotlin|android|python|script|api|sql|docker|git)\b/i;
 
 export async function handleMB01Message({
   thread,
@@ -304,7 +310,8 @@ ${ownerRules}
 
     const senderName = reactTarget?.member?.displayName || reactTarget?.author?.username || 'Owner';
     const chanName = thread?.name ? `#${thread.name}` : 'channel';
-    const contextHeader = `[Discord · ${senderName} · ${chanName} · ${wibTodayLabel()} WIB]`;
+    const roleTag = isOwner ? 'OWNER (otorisasi penuh)' : 'Non-Owner (member tamu)';
+    const contextHeader = `[${roleTag} · ${senderName} · ${chanName} · ${wibTodayLabel()} WIB]`;
 
     let currentContent = [];
     if (messageText) {
@@ -420,7 +427,11 @@ ${ownerRules}
                   toolResult = { error: 'Tool tidak diizinkan untuk sesi ini.' };
                 } else {
                   const args = JSON.parse(toolCall.function.arguments);
-                  toolResult = await executeMB01Tool(toolCall.function.name, args, { guild: thread.guild, thread });
+                  toolResult = await executeMB01Tool(toolCall.function.name, args, {
+                    guild: thread.guild,
+                    thread,
+                    isOwner
+                  });
                 }
               } catch (e) {
                 console.error(`Tool error [${toolCall.function.name}]:`, e);

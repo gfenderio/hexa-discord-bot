@@ -191,6 +191,20 @@ export const MB01_TOOLS_DECLARATION = [
   {
     type: 'function',
     function: {
+      name: 'purge_messages',
+      description: 'Khusus Owner: hapus pesan/chat di channel saat ini (default 50, maks 100 pesan terakhir).',
+      parameters: {
+        type: 'object',
+        properties: {
+          count: { type: 'number', description: 'Jumlah pesan yang akan dihapus (1-100, default 50)' }
+        },
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'get_api_pool_status',
       description: 'Dapatkan status kolam API key Gemini (aktif, rate-limited, jumlah sukses/gagal).',
       parameters: {
@@ -476,7 +490,7 @@ export const GUEST_TOOLS_DECLARATION = MB01_TOOLS_DECLARATION.filter((t) =>
   GUEST_TOOL_NAMES.has(t.function.name)
 );
 
-export async function executeMB01Tool(name, args, { guild, thread }) {
+export async function executeMB01Tool(name, args, { guild, thread, isOwner = false }) {
   try {
     switch (name) {
       case 'get_server_info': {
@@ -583,6 +597,32 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
         const roleName = role.name;
         await role.delete('Deleted by MB01 AI');
         return { success: true, message: `Role ${roleName} deleted.` };
+      }
+
+      case 'purge_messages': {
+        if (!isOwner) return { error: 'Akses ditolak: hanya Owner yang dapat menghapus pesan.' };
+        if (!thread || !('messages' in thread)) return { error: 'Channel tidak mendukung penghapusan pesan.' };
+        const limit = Math.min(100, Math.max(1, Number(args.count) || 50));
+        const fetched = await thread.messages.fetch({ limit });
+        if (fetched.size === 0) return { success: true, deleted: 0, message: 'Channel sudah kosong.' };
+
+        const twoWeeksAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
+        const recent = fetched.filter((m) => m.createdTimestamp > twoWeeksAgo);
+        const older = fetched.filter((m) => m.createdTimestamp <= twoWeeksAgo);
+
+        let deletedCount = 0;
+        if (recent.size > 0 && typeof thread.bulkDelete === 'function') {
+          const res = await thread.bulkDelete(recent, true);
+          deletedCount += res.size;
+        }
+        // Pesan lebih dari 14 hari dihapus satu per satu (batas Discord API)
+        for (const msg of older.values()) {
+          try {
+            await msg.delete();
+            deletedCount += 1;
+          } catch { /* abaikan pesan yang gagal dihapus */ }
+        }
+        return { success: true, deleted: deletedCount, message: `${deletedCount} pesan berhasil dihapus.` };
       }
 
       case 'get_api_pool_status': {
