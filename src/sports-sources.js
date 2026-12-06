@@ -98,7 +98,7 @@ async function fetchMoto3(wibDate) {
 }
 
 async function fetchTeam(team, wibDate) {
-  const data = await getJson(`${ESPN}/soccer/all/teams/${team.id}/schedule`);
+  const data = await getJson(`${ESPN}/soccer/all/teams/${team.id}/schedule?fixture=true`);
   const out = [];
 
   for (const e of data?.events ?? []) {

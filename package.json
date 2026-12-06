@@ -12,7 +12,8 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "register:commands": "node src/register-commands.js",
-    "register:global": "node src/register-global.js"
+    "register:global": "node src/register-global.js",
+    "test:sports": "node src/test-sports.js"
   },
   "dependencies": {
     "cheerio": "^1.2.0",
