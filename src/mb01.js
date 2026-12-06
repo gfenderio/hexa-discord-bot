@@ -1,13 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { EmbedBuilder } from 'discord.js';
+import { EmbedBuilder, MessageFlags } from 'discord.js';
 import {
   MB01_TOOLS_DECLARATION,
   MENTION_TOOLS_DECLARATION,
   executeMB01Tool
 } from './discord-tools.js';
 import { openai } from './ai.js';
+import { scrub } from './redact.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -67,8 +68,39 @@ function diagnoseError(error) {
   return `❌ *Error: ${short || 'unknown'}*`;
 }
 
+// Balanced Markdown chunker (diadaptasi dari kurisu/render.py):
+// memotong di newline terdekat dan menjaga blok ``` tetap seimbang.
+function chunkText(raw, limit = 1920) {
+  let text = scrub(raw || '').trim();
+  if (!text) return [];
+  const pieces = [];
+  let fenceOpen = false;
+  while (text.length > 0) {
+    let piece;
+    if (text.length <= limit) {
+      piece = text;
+      text = '';
+    } else {
+      let cut = text.lastIndexOf('\n', limit);
+      if (cut < Math.floor(limit / 2)) cut = limit;
+      piece = text.slice(0, cut);
+      text = text.slice(cut).replace(/^\n+/, '');
+    }
+    if (fenceOpen) piece = '```\n' + piece;
+    const fenceCount = (piece.match(/```/g) || []).length;
+    if (fenceCount % 2 === 1) {
+      piece += '\n```';
+      fenceOpen = true;
+    } else {
+      fenceOpen = false;
+    }
+    pieces.push(piece);
+  }
+  return pieces;
+}
+
 async function sendReplyChunks(thread, text, replyToMessage = null) {
-  const chunks = text.match(/[\s\S]{1,1900}/g) || [];
+  const chunks = chunkText(text);
   let replied = false;
   for (const chunk of chunks) {
     if (replyToMessage && !replied) {
@@ -78,6 +110,38 @@ async function sendReplyChunks(thread, text, replyToMessage = null) {
       await thread.send(chunk);
     }
   }
+}
+
+// Anti-janji palsu (diadaptasi dari kurisu/progress.py):
+// tidak ada proses berjalan setelah giliran berakhir, jadi kalau model bilang
+// "nanti saya kabari / lagi saya cek", dorong sekali lagi di giliran ini.
+const PROMISE_RE = /\b(nanti|ntar|nnti|segera)\s+(saya|aku|gw|gue|ku)?\s*(kabari|kabarin|update|infokan|kasih\s+tahu|kasih\s+tau|kabarkan)|\blagi\s+(saya|aku|ku)?\s*(telusuri|cek|cari|periksa|selidiki)|\b(saya|aku)\s+(akan|mau)\s+(telusuri|cek|cari|periksa|selidiki|kabari)|\bsedang\s+(saya|aku)?\s*(telusuri|cek|cari|periksa|selidiki)|\b(I'll|I will)\s+(get back|follow up|update you|let you know)/i;
+
+const STEP_LABELS = {
+  get_sports_standings: 'cek klasemen',
+  search_web: 'cari di web',
+  read_url: 'baca halaman',
+  get_youtube_transcript: 'baca transkrip YouTube',
+  generate_image: 'buat gambar',
+  get_server_info: 'cek info server',
+  get_api_pool_status: 'cek kolam API key',
+  get_9router_models: 'cek daftar model',
+  set_9router_model: 'ganti model'
+};
+
+function stepLabel(toolNames) {
+  const first = toolNames[0];
+  return STEP_LABELS[first] || 'jalankan tool';
+}
+
+function wibTodayLabel() {
+  return new Intl.DateTimeFormat('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric'
+  }).format(new Date());
 }
 
 const MODEL_ALIASES = {
@@ -139,10 +203,13 @@ export async function handleMB01Message({
 
     history.push({
       role: 'system',
-      content: `Kamu adalah Asisten AI profesional untuk basecamp startup/komunitas ini. Jawab langsung ke inti (to-the-point) dalam bahasa Indonesia santai tapi jelas.
-Aturan penting:
-- Efisien memakai tool: jangan ulang \`search_web\` lebih dari 2 kali untuk pertanyaan sama; jika data sudah cukup atau pencarian gagal, langsung jawab ringkas.
-- Batasi panjang jawaban agar tidak melebihi 1800 karakter supaya rapi di Discord.${needsFullContext && cachedSkills ? `\n\n${cachedSkills}` : ''}`
+      content: `Kamu adalah Asisten AI untuk basecamp Discord ini. Jawab langsung ke inti dalam bahasa Indonesia santai tapi jelas.
+Aturan kerja:
+- Jangan menarasikan pemakaian tool ("sebentar saya cek dulu..."); langsung jalankan tool dan berikan hasil akhirnya.
+- Jangan menjanjikan tindak lanjut ("nanti saya kabari", "lagi saya telusuri"): selesaikan di giliran ini juga.
+- Jangan mengarang angka, jadwal, atau fakta. Untuk klasemen bola/F1 real-time, selalu gunakan tool \`get_sports_standings\` (tampilkan rapi dalam blok kode monospace agar sejajar di Discord).
+- Efisien memakai tool: jangan ulang \`search_web\` lebih dari 2 kali untuk pertanyaan sama.
+- Batasi jawaban agar rapi dan pas di Discord (≤1800 karakter bila memungkinkan).${needsFullContext && cachedSkills ? `\n\n${cachedSkills}` : ''}`
     });
 
     const recentImgCutoff = Math.max(0, sorted.length - 3);
@@ -191,9 +258,15 @@ Aturan penting:
       }
     }
 
+    const senderName = reactTarget?.member?.displayName || reactTarget?.author?.username || 'Owner';
+    const chanName = thread?.name ? `#${thread.name}` : 'channel';
+    const contextHeader = `[Discord · ${senderName} · ${chanName} · ${wibTodayLabel()} WIB]`;
+
     let currentContent = [];
     if (messageText) {
-      currentContent.push({ type: 'text', text: messageText });
+      currentContent.push({ type: 'text', text: `${contextHeader}\n${messageText}` });
+    } else {
+      currentContent.push({ type: 'text', text: contextHeader });
     }
     
     if (messageAttachments && messageAttachments.size > 0) {
@@ -237,12 +310,34 @@ Aturan penting:
     // gemini-3.5-flash-lite sudah default minimal thinking; untuk flash/pro set reasoning_effort eksplisit.
     const reasoningEffort = aiModel === 'pro' ? 'medium' : (aiModel === 'flash' ? 'low' : undefined);
 
+    let currentStep = '';
+    let statusActive = true;
+    let statusTimer = null;
+    const updateStatusLine = async () => {
+      if (!statusActive) return;
+      const sec = Math.floor((Date.now() - startedAt) / 1000);
+      const timer = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      const line = `-# ⏳ lagi kerja · ${timer}${currentStep ? ` · ${currentStep}` : ''}`;
+      try {
+        if (statusMsg) {
+          if (statusMsg.content !== line) await statusMsg.edit(line);
+        } else {
+          statusMsg = await thread.send({ content: line, flags: MessageFlags.SuppressNotifications });
+        }
+      } catch { /* ignore transient edit errors */ }
+      if (statusActive) {
+        statusTimer = setTimeout(updateStatusLine, 4000);
+      }
+    };
+    statusTimer = setTimeout(updateStatusLine, 3000); // jawaban cepat <3 detik tidak pernah spam status
+
     let typingInterval = null;
     try {
       await thread.sendTyping();
       typingInterval = setInterval(() => { thread.sendTyping().catch(() => {}); }, 7000);
     } catch { /* ignore */ }
 
+    let nudgedPromise = false;
     try {
       let iterations = 0;
       while (iterations < MAX_TOOL_ITERATIONS) {
@@ -267,28 +362,8 @@ Aturan penting:
         );
         history.push(message);
 
-        if (message.content) {
-          const text = discordizeMarkdown(message.content);
-          if (text) {
-            if (statusMsg) {
-              await statusMsg.delete().catch(() => {});
-              statusMsg = null;
-            }
-            await sendReplyChunks(thread, text, replyToMessage);
-            replyToMessage = null;
-          }
-        }
-
         if (message.tool_calls && message.tool_calls.length > 0) {
-          const toolNames = message.tool_calls.map(c => `\`${c.function.name}\``).join(', ');
-          const statusText = `🔧 *Menjalankan tool: ${toolNames}...*`;
-          try {
-            if (statusMsg) {
-              await statusMsg.edit(statusText);
-            } else {
-              statusMsg = await thread.send(statusText);
-            }
-          } catch { /* ignore */ }
+          currentStep = stepLabel(message.tool_calls.map((c) => c.function.name));
 
           const results = await Promise.all(
             message.tool_calls.map(async (toolCall) => {
@@ -310,25 +385,56 @@ Aturan penting:
             })
           );
           history.push(...results);
-        } else {
-          succeeded = true;
-          break; // No more tool calls, exit loop
+          currentStep = 'merangkum jawaban';
+          continue;
         }
+
+        // Tidak ada tool_calls: cek apakah model menjanjikan tindak lanjut kosong (ala kurisu/progress.py)
+        const cleaned = discordizeMarkdown(message.content || '');
+        if (cleaned && !nudgedPromise && PROMISE_RE.test(cleaned) && iterations < MAX_TOOL_ITERATIONS) {
+          nudgedPromise = true;
+          currentStep = 'lanjut telusuri';
+          history.push({
+            role: 'user',
+            content: 'Jangan menjanjikan tindak lanjut ("nanti saya kabari/cek"). Selesaikan langsung di giliran ini pakai tool yang ada, atau langsung jawab dengan data yang tersedia.'
+          });
+          continue;
+        }
+
+        if (cleaned) {
+          statusActive = false;
+          if (statusMsg) {
+            await statusMsg.delete().catch(() => {});
+            statusMsg = null;
+          }
+          await sendReplyChunks(thread, cleaned, replyToMessage);
+          replyToMessage = null;
+        }
+
+        succeeded = true;
+        break;
       }
 
       if (iterations >= MAX_TOOL_ITERATIONS && !succeeded) {
         await thread.send(`⚠️ *Batas iterasi tool (${MAX_TOOL_ITERATIONS}) tercapai.*`);
       }
     } finally {
+      statusActive = false;
+      if (statusTimer) clearTimeout(statusTimer);
       if (typingInterval) clearInterval(typingInterval);
       if (statusMsg) await statusMsg.delete().catch(() => {});
     }
 
-    console.log(`[MB01] total elapsed ${Date.now() - startedAt}ms`);
+    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+    console.log(`[MB01] total elapsed ${elapsedSec}s`);
+    await thread.send({
+      content: `-# ✅ selesai · ${elapsedSec}s · ${modelToUse}`,
+      flags: MessageFlags.SuppressNotifications
+    }).catch(() => {});
     await setReaction(reactTarget, '✅', '⏳');
   } catch (error) {
     console.error('❌ Error Moody Blues AI:', error);
     await setReaction(reactTarget, '❌', '⏳');
-    await thread.send(diagnoseError(error)).catch(() => {});
+    await thread.send(scrub(diagnoseError(error))).catch(() => {});
   }
 }

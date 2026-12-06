@@ -231,6 +231,24 @@ export const MB01_TOOLS_DECLARATION = [
         additionalProperties: false
       }
     }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'get_sports_standings',
+      description: 'Ambil full klasemen olahraga real-time dari ESPN API (gratis & akurat). Mendukung: epl, laliga, seriea, bundesliga, ligue1, ucl, liga1, f1.',
+      parameters: {
+        type: 'object',
+        properties: {
+          league: {
+            type: 'string',
+            description: 'Kode liga/olahraga: epl, laliga, seriea, bundesliga, ligue1, ucl, liga1, atau f1'
+          }
+        },
+        required: ['league'],
+        additionalProperties: false
+      }
+    }
   }
 ];
 
@@ -238,7 +256,8 @@ const MENTION_TOOL_NAMES = new Set([
   'search_web',
   'read_url',
   'get_youtube_transcript',
-  'generate_image'
+  'generate_image',
+  'get_sports_standings'
 ]);
 
 export const MENTION_TOOLS_DECLARATION = MB01_TOOLS_DECLARATION.filter((t) =>
@@ -529,6 +548,75 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
           return { success: true, text: text.slice(0, 6000) + (text.length > 6000 ? '...(terpotong)' : '') };
         } catch (e) {
           return { error: e.message };
+        }
+      }
+
+      case 'get_sports_standings': {
+        const LEAGUE_MAP = {
+          epl: { path: 'soccer/eng.1/standings', type: 'soccer' },
+          'premier league': { path: 'soccer/eng.1/standings', type: 'soccer' },
+          laliga: { path: 'soccer/esp.1/standings', type: 'soccer' },
+          'la liga': { path: 'soccer/esp.1/standings', type: 'soccer' },
+          seriea: { path: 'soccer/ita.1/standings', type: 'soccer' },
+          'serie a': { path: 'soccer/ita.1/standings', type: 'soccer' },
+          bundesliga: { path: 'soccer/ger.1/standings', type: 'soccer' },
+          ligue1: { path: 'soccer/fra.1/standings', type: 'soccer' },
+          ucl: { path: 'soccer/uefa.champions/standings', type: 'soccer' },
+          'champions league': { path: 'soccer/uefa.champions/standings', type: 'soccer' },
+          liga1: { path: 'soccer/idn.1/standings', type: 'soccer' },
+          f1: { path: 'racing/f1/standings', type: 'f1' }
+        };
+        const key = String(args.league || '').toLowerCase().trim();
+        const cfg = LEAGUE_MAP[key];
+        if (!cfg) {
+          return { error: `Liga "${args.league}" tidak dikenal. Pilihan: epl, laliga, seriea, bundesliga, ligue1, ucl, liga1, f1.` };
+        }
+        try {
+          const res = await fetch(`https://site.api.espn.com/apis/v2/sports/${cfg.path}`, {
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              Accept: 'application/json'
+            },
+            signal: AbortSignal.timeout(8000)
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          const group = data?.children?.[0]?.standings;
+          const entries = group?.entries ?? [];
+
+          const statVal = (entry, name) =>
+            entry?.stats?.find((s) => s.name === name)?.displayValue ?? '';
+
+          if (cfg.type === 'f1') {
+            const table = entries.map((e, i) => ({
+              pos: Number(statVal(e, 'rank')) || i + 1,
+              driver: e?.athlete?.displayName || e?.athlete?.shortName || 'Unknown',
+              pts: statVal(e, 'championshipPts')
+            }));
+            return {
+              success: true,
+              season: group?.seasonDisplayName || 'F1',
+              standings: table
+            };
+          }
+
+          const table = entries.map((e, i) => ({
+            pos: Number(statVal(e, 'rank')) || i + 1,
+            team: e?.team?.shortDisplayName || e?.team?.displayName || 'Unknown',
+            mp: statVal(e, 'gamesPlayed'),
+            w: statVal(e, 'wins'),
+            d: statVal(e, 'ties'),
+            l: statVal(e, 'losses'),
+            gd: statVal(e, 'pointDifferential'),
+            pts: statVal(e, 'points')
+          }));
+          return {
+            success: true,
+            season: group?.seasonDisplayName || key.toUpperCase(),
+            standings: table
+          };
+        } catch (e) {
+          return { error: `Gagal mengambil klasemen ${key}: ${e.message}` };
         }
       }
 
