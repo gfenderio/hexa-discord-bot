@@ -21,6 +21,12 @@ import { startSportsReminder } from './sports-reminder.js';
 import { startPersonalReminders } from './reminders.js';
 import { announceWhatsNew, initOpsLog, reportError } from './ops-log.js';
 import { scrub } from './redact.js';
+import {
+  GUEST_LIMIT_CONFIG,
+  checkGuestLimit,
+  grantAccess,
+  revokeAccess
+} from './guest-access.js';
 
 const OWNER_ID = process.env.OWNER_ID || '419213146209779713';
 
@@ -63,9 +69,11 @@ client.once(Events.ClientReady, (readyClient) => {
 });
 
 client.on(Events.InteractionCreate, async (interaction) => {
-  if (interaction.user.id !== OWNER_ID) {
+  // /ping boleh dipakai semua member; seluruh tombol admin & slash command lainnya tetap khusus Owner.
+  const isPublicPing = interaction.isChatInputCommand() && interaction.commandName === 'ping';
+  if (!isPublicPing && interaction.user.id !== OWNER_ID) {
     try {
-      const msg = `❌ **Access Denied.** Bot ini dikonfigurasi secara eksklusif untuk Owner Basecamp (<@${OWNER_ID}>).`;
+      const msg = `Akses ditolak. Perintah atau aksi ini hanya dapat digunakan oleh Owner (<@${OWNER_ID}>).`;
       if (interaction.replied || interaction.deferred) {
         await interaction.editReply({ content: msg });
       } else {
@@ -73,6 +81,39 @@ client.on(Events.InteractionCreate, async (interaction) => {
       }
     } catch {
       /* ignore */
+    }
+    return;
+  }
+
+  // Tombol persetujuan akses tambahan bagi member yang terkena batas 5 req/menit
+  if (interaction.isButton() && (interaction.customId.startsWith('guest_allow:') || interaction.customId.startsWith('guest_deny:'))) {
+    try {
+      const [action, targetUserId] = interaction.customId.split(':');
+      if (action === 'guest_allow') {
+        const until = grantAccess(targetUserId);
+        const updatedEmbed = new EmbedBuilder()
+          .setColor(0x57F287)
+          .setTitle('✅ Akses Tambahan Disetujui')
+          .setDescription(
+            `Owner telah menyetujui akses tambahan untuk <@${targetUserId}>.\n` +
+            `Batas pemakaian sementara dibuka hingga <t:${Math.round(until / 1000)}:R> (${GUEST_LIMIT_CONFIG.grantMinutes} menit).`
+          )
+          .setTimestamp();
+        await interaction.update({ embeds: [updatedEmbed], components: [] });
+      } else {
+        revokeAccess(targetUserId);
+        const updatedEmbed = new EmbedBuilder()
+          .setColor(0xED4245)
+          .setTitle('🚫 Permintaan Akses Ditolak')
+          .setDescription(
+            `Permintaan akses tambahan untuk <@${targetUserId}> ditolak oleh Owner.\n` +
+            `Silakan tunggu hingga batas ${GUEST_LIMIT_CONFIG.maxPerMinute} permintaan/menit di-reset otomatis.`
+          )
+          .setTimestamp();
+        await interaction.update({ embeds: [updatedEmbed], components: [] });
+      }
+    } catch (e) {
+      console.error('[GuestAccess] Gagal memproses tombol:', e.message);
     }
     return;
   }
@@ -421,10 +462,11 @@ client.on(Events.MessageCreate, async (message) => {
     if (!enableMessageContent) return;
     if (!message.guildId) return;
     if (message.author.bot) return;
-    if (message.author.id !== OWNER_ID) return;
 
-    // 1) Mode thread /mb01: semua pesan di thread langsung dijawab tanpa perlu tag
-    if (message.channel?.isThread?.()) {
+    const isOwner = message.author.id === OWNER_ID;
+
+    // 1) Mode thread /mb01: khusus Owner, semua pesan di thread langsung dijawab tanpa perlu tag
+    if (isOwner && message.channel?.isThread?.()) {
       let metaMb01 = null;
       withDb((db) => {
         metaMb01 = db.mb01Threads?.[message.channelId] ?? null;
@@ -454,6 +496,7 @@ client.on(Events.MessageCreate, async (message) => {
           messageAttachments: message.attachments,
           aiModel: metaMb01.model || 'lite',
           topic: metaMb01.topic,
+          isOwner: true,
           sourceMessage: message
         });
         return;
@@ -461,6 +504,7 @@ client.on(Events.MessageCreate, async (message) => {
     }
 
     // 2) Mode tag langsung (@Moody Blues <pertanyaan>) di channel mana pun
+    //    Owner: bebas limit & akses penuh. Member lain: maks 5 req/menit + approval Owner jika terlampaui.
     const botId = client.user?.id;
     if (!botId) return;
     if (!message.mentions.has(botId, { ignoreEveryone: true, ignoreRoles: true })) return;
@@ -471,8 +515,46 @@ client.on(Events.MessageCreate, async (message) => {
     const hasAttachments = message.attachments.size > 0;
 
     if (!cleanText && !hasAttachments) {
-      await message.reply('Ada yang bisa dibantu? Tag saya diikuti pertanyaanmu, atau pakai `/mb01` untuk sesi thread.');
+      await message.reply('Sebutkan langsung apa yang kamu butuhkan.');
       return;
+    }
+
+    if (!isOwner) {
+      const gate = checkGuestLimit(message.author.id);
+      if (!gate.allowed) {
+        if (gate.shouldPromptOwner) {
+          const embed = new EmbedBuilder()
+            .setColor(0xF59E0B)
+            .setTitle('⚠️ Batas Pemakaian Tercapai')
+            .setDescription(
+              `<@${message.author.id}> telah mencapai batas **${GUEST_LIMIT_CONFIG.maxPerMinute} permintaan per menit**.\n\n` +
+              `<@${OWNER_ID}>, apakah Anda ingin memberikan akses tambahan sementara (${GUEST_LIMIT_CONFIG.grantMinutes} menit) untuk member ini?`
+            )
+            .setFooter({ text: `Reset otomatis dalam ~${gate.retryAfterSec} detik jika tidak disetujui` })
+            .setTimestamp();
+
+          const row = new ActionRowBuilder().addComponents(
+            new ButtonBuilder()
+              .setCustomId(`guest_allow:${message.author.id}`)
+              .setLabel(`✅ Izinkan (${GUEST_LIMIT_CONFIG.grantMinutes} Menit)`)
+              .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+              .setCustomId(`guest_deny:${message.author.id}`)
+              .setLabel('🚫 Tolak')
+              .setStyle(ButtonStyle.Danger)
+          );
+
+          await message.reply({
+            content: `<@${OWNER_ID}>`,
+            embeds: [embed],
+            components: [row],
+            allowedMentions: { users: [OWNER_ID] }
+          });
+        } else {
+          await message.react('⏳').catch(() => {});
+        }
+        return;
+      }
     }
 
     await handleMB01Message({
@@ -481,6 +563,7 @@ client.on(Events.MessageCreate, async (message) => {
       messageAttachments: message.attachments,
       aiModel: 'lite',
       topic: 'mention',
+      isOwner,
       sourceMessage: message,
       replyToMessage: message,
       historyLimit: 10

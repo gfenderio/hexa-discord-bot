@@ -458,8 +458,22 @@ const MENTION_TOOL_NAMES = new Set([
   'get_calendar_events'
 ]);
 
+// Tool read-only/publik yang aman dipakai member non-owner (tidak ada admin server, memori, atau kalender Owner).
+const GUEST_TOOL_NAMES = new Set([
+  'search_web',
+  'read_url',
+  'get_youtube_transcript',
+  'search_image',
+  'get_sports_standings',
+  'get_sports_schedule'
+]);
+
 export const MENTION_TOOLS_DECLARATION = MB01_TOOLS_DECLARATION.filter((t) =>
   MENTION_TOOL_NAMES.has(t.function.name)
+);
+
+export const GUEST_TOOLS_DECLARATION = MB01_TOOLS_DECLARATION.filter((t) =>
+  GUEST_TOOL_NAMES.has(t.function.name)
 );
 
 export async function executeMB01Tool(name, args, { guild, thread }) {

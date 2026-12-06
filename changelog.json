@@ -1,10 +1,9 @@
 {
-  "id": "2026-12-06-6",
-  "title": "Security Hardening Menyeluruh",
+  "id": "2026-12-06-7",
+  "title": "Akses Member Terbatas (5 Req/Menit + Persetujuan Owner) & Karakter Moody Blues",
   "items": [
-    "**Webhook fail-closed & anti-SSRF:** `/github-webhook` sekarang menolak semua request jika `GITHUB_WEBHOOK_SECRET` belum diset (min 16 karakter), memvalidasi URL commit hanya ke `https://github.com`, dan membatasi payload maks 256 KB.",
-    "**Proteksi SSRF di `read_url` & `search_image`:** memblokir akses ke `localhost`, IP privat RFC1918, dan alamat metadata internal.",
-    "**Anti Prompt Injection lintas member:** pesan riwayat dari member non-owner di channel ditandai sebagai data konteks saja (bukan perintah).",
-    "**Anti mass-ping:** memblokir `@everyone` / `@here` / role mention massal pada balasan bot, serta menambah timeout & batas 8 MB pada fetch lampiran."
+    "Member lain di server sekarang boleh memakai `@Moody Blues` (khusus tool publik yang aman, tanpa akses admin/memori/kalender Owner) dengan batas **5 permintaan per menit**.",
+    "Jika batas terlampaui, bot otomatis mengirim kartu persetujuan profesional yang men-tag Owner dengan tombol **Izinkan (30 Menit)** atau **Tolak**.",
+    "Penyesuaian gaya bicara Moody Blues menjadi tenang, tajam, *stoic*, dan langsung ke inti (ala Abbacchio / Moody Blues tanpa berlebihan)."
   ]
 }
