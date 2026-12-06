@@ -1,9 +1,7 @@
 {
-  "id": "2026-12-06-2",
-  "title": "Fix Mention Member Asli (<@ID>) & Cari Gambar Real-Time",
+  "id": "2026-12-06-3",
+  "title": "Fix Gambar Dobel di search_image",
   "items": [
-    "Tool baru `find_member`: saat diminta nge-tag anggota server (mis. `@Galang`), bot sekarang mencari ID member dan memakai mention Discord asli `<@USER_ID>` supaya notif benar-benar masuk.",
-    "Tool baru `search_image`: cari & kirim foto asli langsung dari web (mis. motor Italjet, produk, meme) tanpa kena rate limit Pollinations.",
-    "Menambahkan timeout 12 detik pada `generate_image` agar tidak menggantung."
+    "Mencegah `search_image` memunculkan gambar 2 kali (sekarang bot hanya mengirim 1 embed gambar + caption singkat tanpa mengulang link gambar)."
   ]
 }

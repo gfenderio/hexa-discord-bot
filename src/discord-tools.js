@@ -642,7 +642,11 @@ export async function executeMB01Tool(name, args, { guild, thread }) {
             }
           }
 
-          return { success: true, query, imageUrl: chosenUrl, message: 'Gambar berhasil dikirim ke chat.' };
+          return {
+            success: true,
+            query,
+            message: 'Gambar sudah langsung dikirim ke chat. JANGAN tulis ulang URL atau markdown gambar ![...](...) di balasanmu; cukup beri caption/komentar singkat.'
+          };
         } catch (e) {
           return { error: `Gagal mencari gambar: ${e.message}` };
         }
