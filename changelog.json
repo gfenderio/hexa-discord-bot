@@ -1,8 +1,7 @@
 {
-  "id": "2026-12-06-4",
-  "title": "Monitor Kuota Harian, Token & RPM di /keys",
+  "id": "2026-12-06-5",
+  "title": "Tampilan Embed /keys Lebih Ringkas & Bersih",
   "items": [
-    "Command `/keys` sekarang menampilkan **kuota harian (RPD)** dengan progress bar, **total token terpakai**, dan **RPM (request per menit)** untuk tiap Stand key.",
-    "Statistik kuota harian tersimpan di Heroku Postgres (tidak reset saat restart/deploy) dan otomatis reset mengikuti jam reset kuota Google (00:00 PT / ~15:00 WIB)."
+    "Merapikan tampilan embed `/keys` tanpa embel-embel Stand — langsung menampilkan `Key #1..#5`, status, progress bar kuota harian, token, RPM, dan waktu aktif terakhir."
   ]
 }

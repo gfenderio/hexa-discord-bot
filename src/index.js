@@ -217,48 +217,43 @@ client.on(Events.InteractionCreate, async (interaction) => {
         const fmtTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : `${n}`);
 
         const embed = new EmbedBuilder()
-          .setTitle('🛰️ Gemini Gateway: Moody Blues Key Pool')
+          .setTitle('🔑 Gemini API Keys — Status & Kuota')
           .setColor(0x0F172A)
           .setDescription(
             [
-              `**🟢 Gateway Status:** \`${pool.total > 0 ? 'ONLINE' : 'NO KEYS'}\``,
-              `⚖️ **Routing System:** Round-robin balancing with proactive rate-limit bypass`,
-              `📊 **Total Pemakaian (${pool.quotaDate} PT):** \`${totalReqToday}\` req • \`${fmtTok(totalTokToday)}\` tokens • \`${pool.total}\` Stands`,
-              `​`
+              `**Status:** \`${pool.total > 0 ? 'ONLINE' : 'NO KEYS'}\` · \`${pool.total} keys\` (round-robin)`,
+              `**Total Hari Ini (${pool.quotaDate} PT):** \`${totalReqToday} req\` · \`${fmtTok(totalTokToday)} token\``
             ].join('\n')
           )
-          .setFooter({ text: `Kuota tersimpan di Postgres • Reset harian 00:00 PT (~15:00 WIB) • Est. limit ${pool.dailyLimit} req/key` })
+          .setFooter({ text: `Disimpan di Postgres • Reset harian 00:00 PT (~15:00 WIB) • Est. limit ${pool.dailyLimit} req/key` })
           .setTimestamp();
 
         if (pool.total === 0) {
           embed.addFields({
-            name: '🔴 Kolam key kosong',
-            value: 'Isi config var `GEMINI_API_KEYS` (5 key dipisah koma), lalu restart bot.',
+            name: 'Kolam key kosong',
+            value: 'Isi Config Var `GEMINI_API_KEYS` (dipisah koma tanpa spasi), lalu restart bot.',
             inline: false
           });
         } else {
           for (const key of pool.keys) {
-            const statusText = key.rateLimited
-              ? (key.cooldownReason === 'auth'
-                ? `⛔ **Key Error (401/403)** *(dilewati <t:${Math.round(key.cooldownUntil / 1000)}:R>)*`
-                : `🔴 **Rate Limited** *(pulih <t:${Math.round(key.cooldownUntil / 1000)}:R>)*`)
-              : (key.index === pool.nextIndex ? '🟢 **Active (Next in line)**' : '🟢 **Active (Ready)**');
+            const badge = key.rateLimited
+              ? (key.cooldownReason === 'auth' ? '⛔ Error 401/403' : '🔴 Rate Limited')
+              : (key.index === pool.nextIndex ? '🟢 Giliran Berikutnya' : '🟢 Siap');
 
             const pctUsed = Math.min(100, (key.todayReq / pool.dailyLimit) * 100);
             const usedBlocks = Math.min(10, Math.round(pctUsed / 10));
             const usedIcon = pctUsed >= 85 ? '🟥' : (pctUsed >= 60 ? '🟨' : '🟦');
             const quotaBar = usedIcon.repeat(usedBlocks) + '⬜'.repeat(10 - usedBlocks);
 
-            const lastUsedText = key.lastUsedAt
-              ? `<t:${Math.round(key.lastUsedAt / 1000)}:R>`
-              : '*Never*';
+            const lastText = key.rateLimited
+              ? `Pulih <t:${Math.round(key.cooldownUntil / 1000)}:R>`
+              : (key.lastUsedAt ? `Aktif <t:${Math.round(key.lastUsedAt / 1000)}:R>` : 'Belum dipakai');
 
             embed.addFields({
-              name: `🎭 Stand Key #${key.index + 1}: **${key.name}**`,
+              name: `Key #${key.index + 1} — ${badge}`,
               value: [
-                `• **Status:** ${statusText}`,
-                `• **Kuota Hari Ini:** \`${key.todayReq}/${pool.dailyLimit}\` req (${quotaBar} \`${pctUsed.toFixed(1)}%\`)`,
-                `• **Tokens & RPM:** \`${fmtTok(key.todayTokens)} tok\` • \`${key.rpm} RPM\` • \`${key.ok} ok / ${key.fail} gagal\` • ${lastUsedText}`
+                `${quotaBar} \`${key.todayReq} / ${pool.dailyLimit} req\` (\`${pctUsed.toFixed(1)}%\`)`,
+                `Token: \`${fmtTok(key.todayTokens)}\` · RPM: \`${key.rpm}\` · OK/Gagal: \`${key.ok}/${key.fail}\` · ${lastText}`
               ].join('\n'),
               inline: false
             });
