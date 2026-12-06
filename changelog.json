@@ -1,9 +1,7 @@
 {
-  "id": "2026-12-06-11",
-  "title": "Rich Changelog, #bot-logs Privat & Smart Purge Protection",
+  "id": "2026-12-06-12",
+  "title": "Fix Penguncian Privat #bot-logs (OverwriteType)",
   "items": [
-    "`purge_messages` sekarang **melindungi pesan embed (`keepEmbeds: true`) dan pesan pinned (`keepPinned: true`) secara default**, jadi pengumuman & changelog tidak akan pernah ikut terhapus secara tidak sengaja.",
-    "Channel `#bot-logs` otomatis dikunci **privat khusus Owner & Moody Blues** agar bebas spam.",
-    "Upgrade tampilan pengumuman **What's New** menjadi **Rich Changelog Embed** lengkap dengan badge Release ID, Storage, dan Status."
+    "Memperbaiki `ensureOpsChannelPrivate()` agar menyertakan `OverwriteType.Role` dan `OverwriteType.Member` eksplisit sehingga `#bot-logs` langsung terkunci privat (hanya Owner & Moody Blues) bahkan saat cold boot tanpa cache member."
   ]
 }

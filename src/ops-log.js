@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { EmbedBuilder, PermissionFlagsBits } from 'discord.js';
+import { EmbedBuilder, OverwriteType, PermissionFlagsBits } from 'discord.js';
 import { readDb, storageStatus, withDb } from './storage.js';
 import { scrub } from './redact.js';
 
@@ -71,10 +71,12 @@ export async function ensureOpsChannelPrivate(clientOverride = null) {
       [
         {
           id: ch.guild.roles.everyone.id,
+          type: OverwriteType.Role,
           deny: [PermissionFlagsBits.ViewChannel]
         },
         {
           id: OWNER_ID,
+          type: OverwriteType.Member,
           allow: [
             PermissionFlagsBits.ViewChannel,
             PermissionFlagsBits.SendMessages,
@@ -84,6 +86,7 @@ export async function ensureOpsChannelPrivate(clientOverride = null) {
         },
         {
           id: c.user.id,
+          type: OverwriteType.Member,
           allow: [
             PermissionFlagsBits.ViewChannel,
             PermissionFlagsBits.SendMessages,
