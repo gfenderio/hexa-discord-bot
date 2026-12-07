@@ -17,6 +17,17 @@ const STAND_NAMES = ['Highway Star', 'Metallica', 'Diver Down', 'Weather Report'
 const COOLDOWN_DEFAULT_MS = 60_000;
 const COOLDOWN_AUTH_MS = 60 * 60_000;
 const DAILY_LIMIT_DEFAULT = Number(process.env.GEMINI_DAILY_LIMIT) || 1000;
+const MAX_5XX_PER_MODEL = 2;
+const BACKOFF_5XX_BASE_MS = 800;
+
+// Fallback model otomatis saat model utama kena 5xx/overload di endpoint Google.
+const MODEL_FALLBACKS = {
+  'gemini-3.8-flash': ['gemini-3.6-flash', 'gemini-3.5-flash-lite'],
+  'gemini-3.5-flash-lite': ['gemini-3.8-flash', 'gemini-3.6-flash'],
+  'gemini-3.6-flash': ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
+};
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const isGoogleEndpoint = ENV.AI_BASE_URL.includes('generativelanguage.googleapis.com');
 
@@ -78,14 +89,18 @@ function isKeyAuthError(err) {
   return err?.status === 401 || err?.status === 403;
 }
 
+function isServerError(err) {
+  const status = err?.status;
+  if (typeof status === 'number' && status >= 500) return true;
+  if (/\b50[0234]\b/.test(err?.message || '')) return true;
+  return ['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'].includes(err?.code);
+}
+
 // Selain 429, gangguan sementara di sisi server dan error auth/permission per-key
 // (401/403) layak dicoba ke key lain. Prompt yang salah bentuk (400) akan gagal
 // di semua key, jadi langsung dilempar.
 function isWorthRetrying(err) {
-  if (isRateLimit(err) || isKeyAuthError(err)) return true;
-  const status = err?.status;
-  if (typeof status === 'number' && status >= 500) return true;
-  return ['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'EAI_AGAIN'].includes(err?.code);
+  return isRateLimit(err) || isKeyAuthError(err) || isServerError(err);
 }
 
 function cooldownFor(err) {
@@ -99,44 +114,89 @@ async function createCompletion(params) {
     throw new Error('Tidak ada API key Gemini. Isi GEMINI_API_KEYS (dipisah koma) atau GEMINI_API_KEY.');
   }
 
-  const body = { ...params, model: normalizeModel(params.model) };
+  const primaryModel = normalizeModel(params.model);
+  const modelsToTry =
+    isGoogleEndpoint && MODEL_FALLBACKS[primaryModel]
+      ? [primaryModel, ...MODEL_FALLBACKS[primaryModel]]
+      : [primaryModel];
+
   const now = () => Date.now();
   let lastErr = null;
 
-  // Satu putaran penuh: tiap key dicoba paling banyak sekali per request.
-  for (let attempt = 0; attempt < pool.length; attempt++) {
-    const idx = (cursor + attempt) % pool.length;
-    const entry = pool[idx];
-    if (entry.cooldownUntil > now()) continue;
+  for (let m = 0; m < modelsToTry.length; m++) {
+    const model = modelsToTry[m];
+    const body = { ...params, model };
+    // gemini-3.5-flash-lite default minimal thinking; buang reasoning_effort saat fallback ke lite.
+    if (m > 0 && model === 'gemini-3.5-flash-lite') {
+      delete body.reasoning_effort;
+    }
 
-    try {
-      const res = await entry.client.chat.completions.create(body);
-      const ts = now();
-      entry.lastUsedAt = ts;
-      entry.lastError = null;
-      entry.cooldownReason = null;
-      entry.recentTimestamps.push(ts);
-      entry.recentTimestamps = entry.recentTimestamps.filter((t) => ts - t < 60_000);
-      recordUsage(idx, { ok: true, tokens: res?.usage?.total_tokens || 0 });
-      cursor = (idx + 1) % pool.length;
-      return res;
-    } catch (err) {
-      const ts = now();
-      entry.lastUsedAt = ts;
-      entry.lastError = err?.message || String(err);
-      recordUsage(idx, { ok: false, tokens: 0 });
-      lastErr = err;
+    let serverErrors = 0;
+    let triedAny = false;
 
-      if (!isWorthRetrying(err)) throw err;
-      if (isKeyAuthError(err)) {
-        entry.cooldownUntil = now() + COOLDOWN_AUTH_MS;
-        entry.cooldownReason = 'auth';
-        console.warn(`[AI] Key "${entry.name}" kena ${err.status} (${entry.lastError}), dilewati selama 1 jam.`);
-      } else if (isRateLimit(err)) {
-        entry.cooldownUntil = now() + cooldownFor(err);
-        entry.cooldownReason = 'rate_limit';
-        console.warn(`[AI] Key "${entry.name}" kena 429, diistirahatkan sampai ${new Date(entry.cooldownUntil).toISOString()}.`);
+    // Satu putaran penuh untuk 429/401/403; untuk 5xx batasi MAX_5XX_PER_MODEL
+    // dengan backoff singkat lalu pindah ke model fallback.
+    const maxAttempts = Math.max(pool.length, MAX_5XX_PER_MODEL);
+    const triedForNon5xx = new Set();
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const idx = (cursor + attempt) % pool.length;
+      if (triedForNon5xx.has(idx)) continue;
+      const entry = pool[idx];
+      if (entry.cooldownUntil > now()) continue;
+
+      triedAny = true;
+      try {
+        const res = await entry.client.chat.completions.create(body);
+        const ts = now();
+        entry.lastUsedAt = ts;
+        entry.lastError = null;
+        entry.cooldownReason = null;
+        entry.recentTimestamps.push(ts);
+        entry.recentTimestamps = entry.recentTimestamps.filter((t) => ts - t < 60_000);
+        recordUsage(idx, { ok: true, tokens: res?.usage?.total_tokens || 0 });
+        cursor = (idx + 1) % pool.length;
+        if (m > 0) {
+          console.warn(`[AI] Fallback ke ${model} berhasil via Key "${entry.name}".`);
+        }
+        return res;
+      } catch (err) {
+        const ts = now();
+        entry.lastUsedAt = ts;
+        entry.lastError = err?.message || String(err);
+        recordUsage(idx, { ok: false, tokens: 0 });
+        lastErr = err;
+
+        if (!isWorthRetrying(err)) throw err;
+        if (isKeyAuthError(err)) {
+          triedForNon5xx.add(idx);
+          entry.cooldownUntil = now() + COOLDOWN_AUTH_MS;
+          entry.cooldownReason = 'auth';
+          console.warn(`[AI] Key "${entry.name}" kena ${err.status} (${entry.lastError}), dilewati selama 1 jam.`);
+        } else if (isRateLimit(err)) {
+          triedForNon5xx.add(idx);
+          entry.cooldownUntil = now() + cooldownFor(err);
+          entry.cooldownReason = 'rate_limit';
+          console.warn(`[AI] Key "${entry.name}" kena 429, diistirahatkan sampai ${new Date(entry.cooldownUntil).toISOString()}.`);
+        } else if (isServerError(err)) {
+          serverErrors += 1;
+          console.warn(
+            `[AI] Key "${entry.name}" (${model}) kena ${err.status || err.code || '5xx'} (${entry.lastError}) — percobaan ${serverErrors}/${MAX_5XX_PER_MODEL}.`
+          );
+          if (serverErrors >= MAX_5XX_PER_MODEL) {
+            cursor = (idx + 1) % pool.length;
+            break;
+          }
+          await sleep(BACKOFF_5XX_BASE_MS + Math.floor(Math.random() * 400));
+        }
       }
+    }
+
+    // Lanjut ke model fallback hanya jika kegagalan berasal dari gangguan server (5xx).
+    if (!triedAny || !lastErr || !isServerError(lastErr)) break;
+    if (m + 1 < modelsToTry.length) {
+      console.warn(`[AI] Model ${model} kena 5xx berturut-turut, mencoba fallback ke ${modelsToTry[m + 1]}...`);
+      await sleep(400);
     }
   }
 

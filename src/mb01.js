@@ -65,8 +65,12 @@ function discordizeMarkdown(text) {
 
 function diagnoseError(error) {
   const msg = error?.message ?? '';
+  const status = error?.status;
   if (msg.includes('SAFETY') || msg.includes('safety')) return '⚠️ *Permintaan ditolak oleh safety filter.*';
-  if (msg.includes('429') || msg.includes('quota')) return '⏳ *Semua API key Gemini sedang kena rate-limit atau kuota harian. Coba lagi nanti.*';
+  if (status === 429 || msg.includes('429') || msg.includes('quota')) return '⏳ *Semua API key Gemini sedang kena rate-limit atau kuota harian. Coba lagi nanti.*';
+  if (status === 503 || status === 502 || status === 504 || /\b50[234]\b/.test(msg)) {
+    return '⚠️ *Server AI Gemini sedang sibuk/overload sementara (503). Coba kirim ulang sebentar lagi.*';
+  }
   if (msg.includes('ECONNREFUSED')) return '🌐 *Gagal menghubungi endpoint AI (koneksi ditolak).*';
   const short = msg.slice(0, 200);
   return `❌ *Error: ${short || 'unknown'}*`;
@@ -197,7 +201,7 @@ export async function handleMB01Message({
   thread,
   messageText,
   messageAttachments,
-  aiModel = 'lite',
+  aiModel = 'flash',
   topic = 'mb01',
   isOwner = true,
   sourceMessage = null,

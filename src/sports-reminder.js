@@ -95,7 +95,7 @@ function markSent(record) {
 async function generateAICheer(sportName) {
   try {
     const res = await createCompletion({
-      model: 'gemini-3.5-flash-lite',
+      model: 'gemini-3.8-flash',
       messages: [{
         role: 'user',
         content: `Buatkan 1 kalimat semangat super heboh dan gaul untuk mendukung ${sportName} yang akan tanding 15 menit lagi! Fokus ke tokoh utama jika ada (misal: Max Verstappen untuk F1, Veda Pratama untuk Moto3, atau secara umum untuk Liverpool/Timnas). Maks 15 kata, gunakan emoji yang relevan, jangan berikan awalan/akhiran tambahan.`

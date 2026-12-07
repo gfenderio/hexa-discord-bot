@@ -1,8 +1,9 @@
 {
-  "id": "2026-12-06-13",
-  "title": "Tone Jawaban Lebih Membantu & Fix Kebocoran Footer Status",
+  "id": "2026-12-07-1",
+  "title": "Default Model ke Gemini Flash & Anti-503 Fallback",
   "items": [
-    "Memperbarui prompt kepribadian Moody Blues agar tetap tenang, tajam, dan tidak lebay, namun jauh lebih membantu, terstruktur, dan praktis untuk pertanyaan pengetahuan/tips (tidak lagi ketus atau apatis).",
-    "Memfilter pesan footer `-# ✅ selesai ...` dari riwayat percakapan agar model tidak ikut meniru teks status di akhir jawabannya."
+    "Mengubah model default mention, `/mb01`, dan sports reminder ke **Gemini 3.8 Flash** (`flash`).",
+    "Menambahkan retry backoff singkat dan fallback model otomatis (`gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash-lite`) di `src/ai.js` saat endpoint Gemini mengalami overload `5xx`/`503`.",
+    "Memperjelas pesan error `503` di Discord agar lebih ramah dibaca saat server Gemini sedang sibuk."
   ]
 }

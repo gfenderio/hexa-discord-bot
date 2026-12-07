@@ -309,7 +309,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
         reason: `AI Chatbox for ${interaction.user.tag}`
       });
 
-      const selectedModel = interaction.options.getString('model') || 'lite';
+      const selectedModel = interaction.options.getString('model') || 'flash';
       
       withDb((db) => {
         db.mb01Threads ??= {};
@@ -407,7 +407,7 @@ client.on(Events.MessageCreate, async (message) => {
           thread: message.channel,
           messageText: text,
           messageAttachments: message.attachments,
-          aiModel: metaMb01.model || 'lite',
+          aiModel: metaMb01.model || 'flash',
           topic: metaMb01.topic,
           isOwner: true,
           sourceMessage: message
@@ -481,7 +481,7 @@ client.on(Events.MessageCreate, async (message) => {
         thread: message.channel,
         messageText: cleanText,
         messageAttachments: message.attachments,
-        aiModel: 'lite',
+        aiModel: 'flash',
         topic: 'mention',
         isOwner,
         sourceMessage: message,
