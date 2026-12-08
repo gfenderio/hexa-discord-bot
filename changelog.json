@@ -1,8 +1,8 @@
 {
-  "id": "2026-12-08-1",
-  "title": "GLaDOS Dota 2 Post-Match Watcher 24/7 di Heroku",
+  "id": "2026-12-09-1",
+  "title": "Fix Potongan JSON Laporan GLaDOS pada Gemini 3.8 Flash",
   "items": [
-    "Menambahkan modul `src/dota-glados.js` yang memantau OpenDota 24/7 di Heroku (cek setiap 2 menit) dan otomatis mengirim laporan evaluasi Dota 2 bergaya GLaDOS ke `#dota-report` tanpa perlu membuka aplikasi desktop.",
-    "Menyimpan riwayat match, deteksi mode (`TURBO`/`RANKED`/`NORMAL`), deteksi role otomatis (`Pos 1–5`), perbandingan *apple-to-apple*, serta *self-learning dossier* langsung ke Heroku Postgres (`db.dotaGlados`)."
+    "Menambahkan `response_format: { type: 'json_object' }`, `reasoning_effort: 'low'`, dan menaikkan `max_tokens` dari `820` menjadi `2048` di `src/dota-glados.js` agar output JSON GLaDOS tidak lagi terpotong oleh token *thinking* milik `gemini-3.8-flash`.",
+    "Memperkuat parser JSON untuk mengekstrak blok `{...}` secara presisi sehingga seluruh bagian **What Worked**, **Where You Messed Up**, dan **Matchup & Itemization** selalu tampil penuh."
   ]
 }

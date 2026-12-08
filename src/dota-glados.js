@@ -442,7 +442,9 @@ Return ONLY valid JSON (no markdown fences) with this exact schema:
   const completion = await openai.chat.completions.create({
     model: DOTA_AI_MODEL,
     temperature: 0.78,
-    max_tokens: 820,
+    max_tokens: 2048,
+    reasoning_effort: 'low',
+    response_format: { type: 'json_object' },
     messages: [
       { role: 'system', content: GLADOS_SYSTEM },
       { role: 'user', content: prompt },
@@ -453,10 +455,14 @@ Return ONLY valid JSON (no markdown fences) with this exact schema:
   let analysis;
   try {
     const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-    analysis = JSON.parse(cleaned);
+    const startIdx = cleaned.indexOf('{');
+    const endIdx = cleaned.lastIndexOf('}');
+    const jsonSlice =
+      startIdx !== -1 && endIdx > startIdx ? cleaned.slice(startIdx, endIdx + 1) : cleaned;
+    analysis = JSON.parse(jsonSlice);
   } catch {
     analysis = {
-      summary: rawText.slice(0, 380) || 'Post-match evaluation complete.',
+      summary: rawText.replace(/^[\s{"]+|["}\s]+$/g, '').slice(0, 380) || 'Post-match evaluation complete.',
       goodPoints: ['Telemetry recorded.'],
       improvePoints: ['Review summary above.'],
       matchupLessons: [],
