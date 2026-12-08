@@ -16,6 +16,7 @@ import { initStorage, withDb } from './storage.js';
 import { buildMB01WelcomeEmbed, handleMB01Message } from './mb01.js';
 import { startSportsReminder } from './sports-reminder.js';
 import { startPersonalReminders } from './reminders.js';
+import { startDotaGladosWatcher } from './dota-glados.js';
 import { announceWhatsNew, ensureOpsChannelPrivate, initOpsLog, reportError } from './ops-log.js';
 import { scrub } from './redact.js';
 import {
@@ -65,6 +66,7 @@ client.once(Events.ClientReady, async (readyClient) => {
   console.log(`Ready! Logged in as ${readyClient.user.tag}`);
   startSportsReminder(readyClient);
   startPersonalReminders(readyClient);
+  startDotaGladosWatcher(readyClient);
   await ensureOpsChannelPrivate(readyClient);
   await announceWhatsNew();
 });
