@@ -1,8 +1,7 @@
 {
-  "id": "2026-12-09-2",
-  "title": "Deteksi Role Carry Anti-Salah Cap Support & Pacing Turbo (0–4 Menit)",
+  "id": "2026-12-09-3",
+  "title": "Moody Blues Berbahasa Utama English",
   "items": [
-    "Menambahkan heuristik *Hero Archetype* (hard carry seperti Terrorblade, AM, PA, Medusa, Void, dll.), pengecekan *final item build* (Butterfly/Skadi/Manta/Daedalus), dan *Tower Damage* (>5.000) di `src/dota-glados.js` agar Carry yang kalah lane tidak lagi salah diklasifikasikan sebagai Pos 4/5 Support (kini dilabeli `Pos 1 · Carry (Lost Lane)`).",
-    "Menyesuaikan evaluasi mode **Turbo** (`game_mode == 23`): fase laning diukur di menit `0–4` (`LH@4m`), role ditentukan dari prioritas Net Worth + item akhir + archetype, dan prompt GLaDOS diperbarui agar paham standar ekonomi Turbo (900+ GPM)."
+    "Memperbarui prompt bahasa utama Moody Blues di `src/mb01.js` agar membalas secara default dalam **bahasa Inggris yang natural dan ringkas** (tetap bisa berbahasa Indonesia jika diminta secara eksplisit)."
   ]
 }
