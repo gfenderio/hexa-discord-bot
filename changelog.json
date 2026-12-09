@@ -1,8 +1,8 @@
 {
-  "id": "2026-12-09-1",
-  "title": "Fix Potongan JSON Laporan GLaDOS pada Gemini 3.8 Flash",
+  "id": "2026-12-09-2",
+  "title": "Deteksi Role Carry Anti-Salah Cap Support & Pacing Turbo (0–4 Menit)",
   "items": [
-    "Menambahkan `response_format: { type: 'json_object' }`, `reasoning_effort: 'low'`, dan menaikkan `max_tokens` dari `820` menjadi `2048` di `src/dota-glados.js` agar output JSON GLaDOS tidak lagi terpotong oleh token *thinking* milik `gemini-3.8-flash`.",
-    "Memperkuat parser JSON untuk mengekstrak blok `{...}` secara presisi sehingga seluruh bagian **What Worked**, **Where You Messed Up**, dan **Matchup & Itemization** selalu tampil penuh."
+    "Menambahkan heuristik *Hero Archetype* (hard carry seperti Terrorblade, AM, PA, Medusa, Void, dll.), pengecekan *final item build* (Butterfly/Skadi/Manta/Daedalus), dan *Tower Damage* (>5.000) di `src/dota-glados.js` agar Carry yang kalah lane tidak lagi salah diklasifikasikan sebagai Pos 4/5 Support (kini dilabeli `Pos 1 · Carry (Lost Lane)`).",
+    "Menyesuaikan evaluasi mode **Turbo** (`game_mode == 23`): fase laning diukur di menit `0–4` (`LH@4m`), role ditentukan dari prioritas Net Worth + item akhir + archetype, dan prompt GLaDOS diperbarui agar paham standar ekonomi Turbo (900+ GPM)."
   ]
 }

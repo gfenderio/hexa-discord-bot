@@ -121,10 +121,34 @@ function estimateRoleGroupFromRecent(m) {
   return lhPerMin >= (isTurbo ? 2.2 : 3.0) ? 'CORE' : 'SUPPORT';
 }
 
-function detectPlayerRole({ playerDetail, alliedPlayers, latest, matchMode }) {
+const HARD_CARRY_HERO_IDS = new Set([
+  1, 6, 8, 10, 11, 12, 18, 41, 42, 44, 46, 48, 54, 56, 63, 67, 70, 72, 73,
+  93, 94, 95, 109, 113, 114, 138, 145,
+]);
+
+const CARRY_ITEM_RE =
+  /butterfly|eye of skadi|skadi|daedalus|satanic|manta style|battle fury|mjollnir|maelstrom|desolator|monkey king bar|silver edge|radiance|divine rapier|bloodthorn|disperser|sange and yasha|dragon lance|hurricane pike|diffusal|mask of madness|abyssal blade|nullifier/i;
+
+const SUPPORT_ITEM_RE =
+  /glimmer cape|force staff|solar crest|mekansm|guardian greaves|spirit vessel|urn of shadows|aether lens|pavise|boots of bearing|holy locket/i;
+
+function detectPlayerRole({
+  playerDetail,
+  alliedPlayers,
+  latest,
+  matchMode,
+  finalItems = [],
+}) {
   const selfSlot = playerDetail?.player_slot ?? latest.player_slot;
+  const heroId = latest.hero_id;
   const mins = Math.max(1, (latest.duration || 1) / 60);
   const lhPerMin = (latest.last_hits || 0) / mins;
+  const gpm = latest.gold_per_min || 0;
+  const towerDamage = latest.tower_damage ?? playerDetail?.tower_damage ?? 0;
+
+  const carryItemCount = finalItems.filter((it) => CARRY_ITEM_RE.test(it)).length;
+  const supportItemCount = finalItems.filter((it) => SUPPORT_ITEM_RE.test(it)).length;
+  const isHardCarryHero = HARD_CARRY_HERO_IDS.has(heroId);
 
   let farmRank = 3;
   if (Array.isArray(alliedPlayers) && alliedPlayers.length >= 3) {
@@ -139,37 +163,107 @@ function detectPlayerRole({ playerDetail, alliedPlayers, latest, matchMode }) {
     farmRank = lhPerMin >= (matchMode === 'TURBO' ? 2.2 : 3.0) ? 2 : 5;
   }
 
+  // Helper: prevent misclassifying a stomped Carry as Pos 4/5 Support
+  function applyCarryOverride(candidate) {
+    if (candidate.roleGroup !== 'SUPPORT') return candidate;
+    const hasCarryBuild = carryItemCount >= 2 && supportItemCount === 0;
+    const hasHighTowerDmg = towerDamage >= 5000;
+    const hasCarryEconomy =
+      farmRank <= 3 || (matchMode === 'TURBO' && gpm >= 900);
+
+    if (
+      (isHardCarryHero && (hasCarryBuild || hasHighTowerDmg || hasCarryEconomy)) ||
+      (hasCarryBuild && (hasHighTowerDmg || hasCarryEconomy))
+    ) {
+      return {
+        roleLabel:
+          farmRank >= 4 ? 'Pos 1 · Carry (Lost Lane)' : 'Pos 1 · Carry',
+        roleGroup: 'CORE',
+        farmRank,
+        lostLane: farmRank >= 4,
+      };
+    }
+    return candidate;
+  }
+
+  // Turbo mode: ignore 10-min lane_role heuristics; determine role from Net Worth Priority + Item Build + Archetype
+  if (matchMode === 'TURBO') {
+    if (isHardCarryHero && supportItemCount === 0) {
+      return {
+        roleLabel:
+          farmRank >= 4 ? 'Pos 1 · Carry (Lost Lane)' : 'Pos 1 · Carry',
+        roleGroup: 'CORE',
+        farmRank,
+        lostLane: farmRank >= 4,
+      };
+    }
+    if (supportItemCount >= 2 && carryItemCount === 0 && farmRank >= 4) {
+      return {
+        roleLabel: farmRank === 4 ? 'Pos 4 · Soft Support' : 'Pos 5 · Hard Support',
+        roleGroup: 'SUPPORT',
+        farmRank,
+      };
+    }
+    if (carryItemCount >= 2 && supportItemCount === 0) {
+      const label =
+        farmRank === 1
+          ? 'Pos 1 · Carry'
+          : farmRank === 2
+            ? 'Pos 2 · Core'
+            : farmRank === 3
+              ? 'Pos 3 · Core'
+              : 'Core (Lost Lane)';
+      return { roleLabel: label, roleGroup: 'CORE', farmRank, lostLane: farmRank >= 4 };
+    }
+    if (farmRank === 1) return { roleLabel: 'Pos 1 · Carry (Est.)', roleGroup: 'CORE', farmRank };
+    if (farmRank === 2) return { roleLabel: 'Pos 2 · Core (Est.)', roleGroup: 'CORE', farmRank };
+    if (farmRank === 3) return { roleLabel: 'Pos 3 · Core (Est.)', roleGroup: 'CORE', farmRank };
+    return applyCarryOverride({
+      roleLabel: farmRank === 4 ? 'Pos 4 · Soft Support (Est.)' : 'Pos 5 · Support (Est.)',
+      roleGroup: 'SUPPORT',
+      farmRank,
+    });
+  }
+
   const laneRole = playerDetail?.lane_role;
   const isRoaming = Boolean(playerDetail?.is_roaming);
 
   if (laneRole === 2) return { roleLabel: 'Pos 2 · Mid', roleGroup: 'CORE', farmRank };
-  if (isRoaming) return { roleLabel: 'Pos 4 · Soft Support', roleGroup: 'SUPPORT', farmRank };
+  if (isRoaming) {
+    return applyCarryOverride({ roleLabel: 'Pos 4 · Soft Support', roleGroup: 'SUPPORT', farmRank });
+  }
   if (laneRole === 1) {
     const safePartners = (alliedPlayers || []).filter((p) => p.lane_role === 1);
     const topSafe = safePartners.sort((a, b) => (b.last_hits ?? 0) - (a.last_hits ?? 0))[0];
     const isTopSafe = !topSafe || topSafe.player_slot === selfSlot;
-    return isTopSafe && farmRank <= 3
-      ? { roleLabel: 'Pos 1 · Carry', roleGroup: 'CORE', farmRank }
-      : { roleLabel: 'Pos 5 · Hard Support', roleGroup: 'SUPPORT', farmRank };
+    return applyCarryOverride(
+      isTopSafe && farmRank <= 3
+        ? { roleLabel: 'Pos 1 · Carry', roleGroup: 'CORE', farmRank }
+        : { roleLabel: 'Pos 5 · Hard Support', roleGroup: 'SUPPORT', farmRank }
+    );
   }
   if (laneRole === 3) {
     const offPartners = (alliedPlayers || []).filter((p) => p.lane_role === 3);
     const topOff = offPartners.sort((a, b) => (b.last_hits ?? 0) - (a.last_hits ?? 0))[0];
     const isTopOff = !topOff || topOff.player_slot === selfSlot;
-    return isTopOff && farmRank <= 3
-      ? { roleLabel: 'Pos 3 · Offlane', roleGroup: 'CORE', farmRank }
-      : { roleLabel: 'Pos 4 · Soft Support', roleGroup: 'SUPPORT', farmRank };
+    return applyCarryOverride(
+      isTopOff && farmRank <= 3
+        ? { roleLabel: 'Pos 3 · Offlane', roleGroup: 'CORE', farmRank }
+        : { roleLabel: 'Pos 4 · Soft Support', roleGroup: 'SUPPORT', farmRank }
+    );
   }
 
-  // Fallback for unparsed / Turbo
   if (lhPerMin < 1.5 && farmRank >= 3) {
-    return { roleLabel: 'Pos 5 · Support (Est.)', roleGroup: 'SUPPORT', farmRank };
+    return applyCarryOverride({ roleLabel: 'Pos 5 · Support (Est.)', roleGroup: 'SUPPORT', farmRank });
   }
   if (farmRank === 1) return { roleLabel: 'Pos 1 · Carry (Est.)', roleGroup: 'CORE', farmRank };
   if (farmRank === 2) return { roleLabel: 'Pos 2 · Mid/Core (Est.)', roleGroup: 'CORE', farmRank };
   if (farmRank === 3) return { roleLabel: 'Pos 3 · Offlane/Core (Est.)', roleGroup: 'CORE', farmRank };
-  if (farmRank === 4) return { roleLabel: 'Pos 4 · Soft Support (Est.)', roleGroup: 'SUPPORT', farmRank };
-  return { roleLabel: 'Pos 5 · Support (Est.)', roleGroup: 'SUPPORT', farmRank };
+  return applyCarryOverride({
+    roleLabel: farmRank === 4 ? 'Pos 4 · Soft Support (Est.)' : 'Pos 5 · Support (Est.)',
+    roleGroup: 'SUPPORT',
+    farmRank,
+  });
 }
 
 function getDotaState() {
@@ -308,7 +402,8 @@ const GLADOS_SYSTEM = `You are GLaDOS from Portal, acting as an elite, bitterly 
 Rules:
 - Voice: Authentic Portal GLaDOS in crisp English — icy, deadpan, passive-aggressive, dry Aperture Science humor. Never generic, never toxic/vulgar, never break character.
 - Freshness: NEVER repeat overused idioms like "even a broken clock is right twice a day", and NEVER mention the raw Match ID number in your prose. Refer to the match naturally by hero, mode, duration, or enemy matchup.
-- Role-Aware Coaching: Strictly judge by detected Role (Core Pos 1-3 vs Support Pos 4-5) AND Match Mode (TURBO vs RANKED/NORMAL). Never mock a Support for low CS.
+- Role & Carry Heuristic: If a traditional hard-carry hero (e.g. Terrorblade, Spectre, Anti-Mage, PA, Medusa, Faceless Void) has low early CS or #4 farm rank yet builds hard-carry items (Butterfly, Skadi, Satanic, Manta, Daedalus) and/or deals high tower damage (5,000+), NEVER classify or mock them as Pos 4/Support — treat them as a Carry who suffered a rough/lost laning phase.
+- Turbo Mode Pacing: In TURBO, laning only lasts 0–4 minutes and 900+ GPM is normal carry pace — never judge Turbo by 10-minute All Pick CS benchmarks.
 - Coaching Depth: EVERY bullet MUST cite exact match numbers, enemy heroes, hero abilities, or apple-to-apple comparison trends, with a concrete fix for next game.`;
 
 async function analyzeAndBuildReport(steam32, recent, targetMatch) {
@@ -344,11 +439,13 @@ async function analyzeAndBuildReport(steam32, recent, targetMatch) {
     ? fullMatch.players.filter((p) => (p.player_slot < 128) !== isRadiant)
     : [];
 
+  const finalItems = extractFinalItems(playerDetail, itemMap);
   const roleInfo = detectPlayerRole({
     playerDetail,
     alliedPlayers,
     latest: targetMatch,
     matchMode,
+    finalItems,
   });
 
   const teamKills = isRadiant
@@ -359,12 +456,12 @@ async function analyzeAndBuildReport(steam32, recent, targetMatch) {
       ? Math.round(((targetMatch.kills + targetMatch.assists) / teamKills) * 100)
       : null;
 
-  const lhAt10 =
-    Array.isArray(playerDetail?.lh_t) && playerDetail.lh_t.length > 10
-      ? playerDetail.lh_t[10]
+  const laneMinuteIdx = matchMode === 'TURBO' ? 4 : 10;
+  const lhAtLaneEnd =
+    Array.isArray(playerDetail?.lh_t) && playerDetail.lh_t.length > laneMinuteIdx
+      ? playerDetail.lh_t[laneMinuteIdx]
       : null;
   const isReplayParsed = typeof playerDetail?.obs_placed === 'number';
-  const finalItems = extractFinalItems(playerDetail, itemMap);
   const heroName = heroMap[targetMatch.hero_id] || `Hero #${targetMatch.hero_id}`;
   const enemyHeroNames = enemyPlayers.map((p) => heroMap[p.hero_id] || `Hero #${p.hero_id}`);
   const enemyHeroes = enemyHeroNames.join(', ');
@@ -408,7 +505,7 @@ async function analyzeAndBuildReport(steam32, recent, targetMatch) {
 - Your Final Items: ${finalItems.join(', ') || 'Unknown'}
 - Enemy Lineup & Builds: ${enemyBuildSummary || enemyHeroes || 'Unknown'}
 - K/D/A: ${targetMatch.kills}/${targetMatch.deaths}/${targetMatch.assists}${killParticipation !== null ? ` (KP: ${killParticipation}%)` : ''}
-- Farm: ${targetMatch.last_hits} LH / ${playerDetail?.denies ?? 0} DN | LH@10m: ${lhAt10 ?? 'N/A'}
+- Farm: ${targetMatch.last_hits} LH / ${playerDetail?.denies ?? 0} DN | LH@${laneMinuteIdx}m: ${lhAtLaneEnd ?? 'N/A'}
 - Economy: ${targetMatch.gold_per_min} GPM / ${targetMatch.xp_per_min} XPM
 - Output: ${targetMatch.hero_damage ?? playerDetail?.hero_damage ?? 0} Hero Dmg | ${targetMatch.tower_damage ?? playerDetail?.tower_damage ?? 0} Tower Dmg
 ${utilityLine}
@@ -486,7 +583,8 @@ Return ONLY valid JSON (no markdown fences) with this exact schema:
     killParticipation,
     lastHits: targetMatch.last_hits,
     denies: playerDetail?.denies ?? 0,
-    lhAt10,
+    lhAt10: lhAtLaneEnd,
+    lhMinuteLabel: laneMinuteIdx,
     gpm: targetMatch.gold_per_min,
     xpm: targetMatch.xp_per_min,
     heroDamage: targetMatch.hero_damage ?? playerDetail?.hero_damage ?? 0,
@@ -523,7 +621,8 @@ Return ONLY valid JSON (no markdown fences) with this exact schema:
 
 async function deliverReport(client, { match, analysis }) {
   const kpPart = match.killParticipation !== null ? ` (${match.killParticipation}% KP)` : '';
-  const lh10Part = match.lhAt10 !== null ? ` · LH@10m: ${match.lhAt10}` : '';
+  const lh10Part =
+    match.lhAt10 !== null ? ` · LH@${match.lhMinuteLabel || 10}m: ${match.lhAt10}` : '';
   const roleBadge = match.roleLabel ? ` · ${match.roleLabel}` : '';
   const streakLine = match.comparison?.streakText
     ? `\n📈 **Form:** ${match.comparison.winRateText || ''} · ${match.comparison.streakText}`
