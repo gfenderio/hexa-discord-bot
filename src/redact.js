@@ -10,7 +10,8 @@ const secrets = [
   ...ENV.GEMINI_API_KEYS,
   (process.env.GITHUB_WEBHOOK_SECRET || '').trim(),
   (process.env.DATABASE_URL || '').trim(),
-  (process.env.GOOGLE_CALENDAR_ICAL_URL || '').trim()
+  (process.env.GOOGLE_CALENDAR_ICAL_URL || '').trim(),
+  (process.env.DOTA_WEBHOOK_URL || '').trim()
 ]
   .filter((v) => typeof v === 'string' && v.length >= MIN_LEN)
   .sort((a, b) => b.length - a.length);

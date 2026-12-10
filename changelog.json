@@ -1,7 +1,7 @@
 {
-  "id": "2026-12-09-3",
-  "title": "Moody Blues Berbahasa Utama English",
+  "id": "2026-12-11-1",
+  "title": "Sensor Rahasia DOTA_WEBHOOK_URL di Redact",
   "items": [
-    "Memperbarui prompt bahasa utama Moody Blues di `src/mb01.js` agar membalas secara default dalam **bahasa Inggris yang natural dan ringkas** (tetap bisa berbahasa Indonesia jika diminta secara eksplisit)."
+    "Menambahkan `DOTA_WEBHOOK_URL` ke daftar rahasia di `src/redact.js` agar URL webhook `#dota-report` selalu disensor di log error Discord saat digunakan oleh GLaDOS 24/7 watcher."
   ]
 }
