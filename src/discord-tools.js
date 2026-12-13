@@ -518,6 +518,7 @@ export const MB01_TOOLS_DECLARATION = [
 ];
 
 const MENTION_TOOL_NAMES = new Set([
+  'get_server_info',
   'search_web',
   'read_url',
   'get_youtube_transcript',
@@ -581,7 +582,15 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
 
         const roleList = [...roles.values()]
           .filter(Boolean)
-          .map((r) => ({ id: r.id, name: r.name }));
+          .sort((a, b) => b.position - a.position)
+          .map((r) => ({
+            id: r.id,
+            name: r.name,
+            position: r.position,
+            hoist: Boolean(r.hoist),
+            color: r.hexColor,
+            members: r.members?.size ?? 0
+          }));
 
         return {
           serverName: guild.name,

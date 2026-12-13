@@ -1,7 +1,8 @@
 {
-  "id": "2026-12-11-1",
-  "title": "Sensor Rahasia DOTA_WEBHOOK_URL di Redact",
+  "id": "2026-12-13-1",
+  "title": "Fix Akses Tool Role & Info Server pada Follow-Up Mention",
   "items": [
-    "Menambahkan `DOTA_WEBHOOK_URL` ke daftar rahasia di `src/redact.js` agar URL webhook `#dota-report` selalu disensor di log error Discord saat digunakan oleh GLaDOS 24/7 watcher."
+    "Menambahkan `get_server_info` langsung ke `MENTION_TOOL_NAMES` dan melengkapi daftar role dengan `position`, `hoist`, `color`, serta jumlah member (terurut dari hierarki tertinggi) di `src/discord-tools.js`.",
+    "Memperbaiki deteksi konteks di `src/mb01.js` agar pesan follow-up singkat dari Owner (seperti *\"yg didiscord ini maksud gua bro\"*) tetap membaca konteks 3 pesan terakhir sehingga seluruh tool manajemen role & server (`get_server_info`, `create_role`, `rename_role`, `delete_role`) selalu tersedia."
   ]
 }

@@ -195,7 +195,7 @@ async function setReaction(sourceMessage, addEmoji, removeEmoji = null) {
   } catch { /* ignore missing reaction permission */ }
 }
 
-const SERVER_OR_CODE_RE = /\b(channel|kategori|category|role|arsip|archive|server|rename|hapus|clear|purge|bersihkan|pesan|chat|key|model|kode|code|bug|error|css|html|react|kotlin|android|python|script|api|sql|docker|git)\b/i;
+const SERVER_OR_CODE_RE = /\b(channel|kategori|category|role|roles|discord|hierarki|hoist|arsip|archive|server|rename|ganti|ubah|hapus|clear|purge|bersihkan|pesan|chat|key|model|kode|code|bug|error|css|html|react|kotlin|android|python|script|api|sql|docker|git)\b/i;
 
 export async function handleMB01Message({
   thread,
@@ -227,7 +227,15 @@ export async function handleMB01Message({
     const sorted = [...messages.values()].reverse();
 
     const isMention = topic === 'mention';
-    const needsFullContext = isOwner && (!isMention || SERVER_OR_CODE_RE.test(messageText || ''));
+    const recentHistoryText = sorted
+      .slice(-3)
+      .map((m) => m.content || '')
+      .join(' ');
+    const needsFullContext =
+      isOwner &&
+      (!isMention ||
+        SERVER_OR_CODE_RE.test(messageText || '') ||
+        SERVER_OR_CODE_RE.test(recentHistoryText));
     const toolsToUse = !isOwner
       ? GUEST_TOOLS_DECLARATION
       : (needsFullContext ? MB01_TOOLS_DECLARATION : MENTION_TOOLS_DECLARATION);
