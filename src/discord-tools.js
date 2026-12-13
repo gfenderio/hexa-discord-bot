@@ -276,6 +276,44 @@ export const MB01_TOOLS_DECLARATION = [
   {
     type: 'function',
     function: {
+      name: 'set_channel_permission',
+      description:
+        'Khusus Owner: atur permission overwrite (allow/deny/clear) pada satu channel spesifik untuk @everyone atau role tertentu (mis. menjadikan #omerta atau #dispatches read-only).',
+      parameters: {
+        type: 'object',
+        properties: {
+          channelId: {
+            type: 'string',
+            description: 'ID channel (atau nama/potongan nama channel, mis. "omerta" atau "dispatches").'
+          },
+          targetRole: {
+            type: 'string',
+            description: '"@everyone", ID role, atau nama/potongan nama role (mis. "Caporegime").'
+          },
+          allow: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Daftar nama permission Discord untuk di-allow, mis. ["ViewChannel", "ReadMessageHistory"].'
+          },
+          deny: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Daftar nama permission Discord untuk di-deny, mis. ["SendMessages", "CreatePublicThreads", "CreatePrivateThreads", "SendMessagesInThreads"].'
+          },
+          clear: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Opsional: daftar nama permission untuk di-reset ke netral (inherit).'
+          }
+        },
+        required: ['channelId', 'targetRole'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'set_category_access',
       description:
         'Khusus Owner: atur akses satu atau beberapa kategori Discord (beserta seluruh channel di dalamnya, kecuali bot-logs) agar hanya bisa dilihat & diakses oleh role tertentu ke atas (deny @everyone ViewChannel, allow minRole dan semua role di atasnya).',
@@ -822,6 +860,71 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
           updated,
           skipped,
           failed
+        };
+      }
+
+      case 'set_channel_permission': {
+        const channels = await guild.channels.fetch();
+        const chQuery = String(args.channelId || '').trim();
+        let ch = channels.get(chQuery) || null;
+        if (!ch && chQuery) {
+          const qLower = chQuery.toLowerCase();
+          ch = [...channels.values()].find((c) => c && c.name.toLowerCase().includes(qLower)) || null;
+        }
+        if (!ch) return { error: `Channel "${chQuery}" tidak ditemukan.` };
+        if (!ch.permissionOverwrites) return { error: `Channel "${ch.name}" tidak mendukung permission overwrites.` };
+
+        const roles = await guild.roles.fetch();
+        const roleQuery = String(args.targetRole || '').trim();
+        const rLower = roleQuery.toLowerCase();
+        let role = null;
+        if (rLower === '@everyone' || rLower === 'everyone') {
+          role = guild.roles.everyone;
+        } else {
+          role =
+            roles.get(roleQuery) ||
+            [...roles.values()].find((r) => r && r.name.toLowerCase().includes(rLower)) ||
+            null;
+        }
+        if (!role) return { error: `Role "${roleQuery}" tidak ditemukan.` };
+
+        const overwrite = {};
+        const invalid = [];
+        const addPerms = (list, value) => {
+          if (!Array.isArray(list)) return;
+          for (const raw of list) {
+            const key = String(raw || '').trim();
+            if (!key) continue;
+            if (Object.prototype.hasOwnProperty.call(PermissionFlagsBits, key)) {
+              overwrite[key] = value;
+            } else {
+              invalid.push(key);
+            }
+          }
+        };
+
+        addPerms(args.allow, true);
+        addPerms(args.deny, false);
+        addPerms(args.clear, null);
+
+        if (Object.keys(overwrite).length === 0) {
+          return {
+            error: 'Tidak ada nama permission Discord yang valid untuk diterapkan.',
+            invalid
+          };
+        }
+
+        await ch.permissionOverwrites.edit(role, overwrite, {
+          reason: 'Updated channel permissions by Owner via Moody Blues'
+        });
+
+        return {
+          success: true,
+          channelId: ch.id,
+          channel: ch.name,
+          role: role.name,
+          applied: overwrite,
+          ...(invalid.length > 0 ? { ignoredInvalid: invalid } : {})
         };
       }
 

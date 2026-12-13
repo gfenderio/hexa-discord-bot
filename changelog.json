@@ -1,8 +1,7 @@
 {
-  "id": "2026-12-13-5",
-  "title": "Tool Hoist Role & Pindah Kategori di Bulk Channel Update",
+  "id": "2026-12-13-6",
+  "title": "Tool Pengaturan Permission Granular Per-Channel",
   "items": [
-    "Menambahkan tool khusus Owner `set_roles_hoist` di `src/discord-tools.js` untuk mengaktifkan/menonaktifkan tampilan terpisah (hoist) pada semua role agar member tampil di bawah role masing-masing, bukan di daftar Online.",
-    "Menambahkan dukungan `parentId` opsional pada `rename_channels_bulk` sehingga pemindahan channel antar kategori bisa dilakukan sekaligus bersama rename & update deskripsi."
+    "Menambahkan tool khusus Owner `set_channel_permission` di `src/discord-tools.js` agar Moody Blues bisa langsung mengatur permission allow/deny/clear per-channel (mis. mengunci `#omerta` dan `#dispatches` jadi read-only untuk `@everyone`)."
   ]
 }
