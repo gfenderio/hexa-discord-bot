@@ -554,6 +554,12 @@ export const GUEST_TOOLS_DECLARATION = MB01_TOOLS_DECLARATION.filter((t) =>
 );
 
 export async function executeMB01Tool(name, args, { guild, thread, isOwner = false }) {
+  // Hard allowlist gate (defense-in-depth): non-Owner can NEVER execute any tool outside GUEST_TOOL_NAMES,
+  // even via prompt injection or LLM tool-call hallucination.
+  if (!isOwner && !GUEST_TOOL_NAMES.has(name)) {
+    return { error: 'Akses ditolak: tool ini khusus Owner.' };
+  }
+
   try {
     switch (name) {
       case 'get_server_info': {

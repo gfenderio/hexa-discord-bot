@@ -1,8 +1,7 @@
 {
-  "id": "2026-12-13-1",
-  "title": "Fix Akses Tool Role & Info Server pada Follow-Up Mention",
+  "id": "2026-12-13-2",
+  "title": "Hardening Keamanan Tool Eksekusi Khusus Owner",
   "items": [
-    "Menambahkan `get_server_info` langsung ke `MENTION_TOOL_NAMES` dan melengkapi daftar role dengan `position`, `hoist`, `color`, serta jumlah member (terurut dari hierarki tertinggi) di `src/discord-tools.js`.",
-    "Memperbaiki deteksi konteks di `src/mb01.js` agar pesan follow-up singkat dari Owner (seperti *\"yg didiscord ini maksud gua bro\"*) tetap membaca konteks 3 pesan terakhir sehingga seluruh tool manajemen role & server (`get_server_info`, `create_role`, `rename_role`, `delete_role`) selalu tersedia."
+    "Menambahkan *hard allowlist gate* terpusat di awal `executeMB01Tool` (`src/discord-tools.js`) sehingga member non-Owner secara teknis mustahil mengeksekusi tool admin, role, channel, memori, kalender, atau konfigurasi model — bahkan jika terjadi *prompt injection* atau halusinasi nama tool dari LLM."
   ]
 }
