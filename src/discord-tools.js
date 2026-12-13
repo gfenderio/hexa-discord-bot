@@ -251,6 +251,30 @@ export const MB01_TOOLS_DECLARATION = [
   {
     type: 'function',
     function: {
+      name: 'set_category_access',
+      description:
+        'Khusus Owner: atur akses satu atau beberapa kategori Discord (beserta seluruh channel di dalamnya, kecuali bot-logs) agar hanya bisa dilihat & diakses oleh role tertentu ke atas (deny @everyone ViewChannel, allow minRole dan semua role di atasnya).',
+      parameters: {
+        type: 'object',
+        properties: {
+          categoryNames: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Daftar nama atau sebagian nama kategori, mis. ["DROPSHIP", "STUDY", "BOT DUMP"].'
+          },
+          minRoleName: {
+            type: 'string',
+            description: 'Nama role minimum yang diizinkan beserta semua role di atasnya, mis. "Caporegime".'
+          }
+        },
+        required: ['categoryNames', 'minRoleName'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'purge_messages',
       description: 'Khusus Owner: hapus pesan/chat di channel saat ini (maks 100 pesan). Secara default melindungi pesan embed (seperti What\'s New/pengumuman) dan pesan yang di-pin agar tidak terhapus tidak sengaja.',
       parameters: {
@@ -735,6 +759,77 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
         const roleName = role.name;
         await role.delete('Deleted by MB01 AI');
         return { success: true, message: `Role ${roleName} deleted.` };
+      }
+
+      case 'set_category_access': {
+        const channels = await guild.channels.fetch();
+        const roles = await guild.roles.fetch();
+        const minRoleQuery = String(args.minRoleName || '').trim().toLowerCase();
+        const minRole = [...roles.values()]
+          .filter(Boolean)
+          .find((r) => r.name.toLowerCase().includes(minRoleQuery));
+        if (!minRole) {
+          return { error: `Role "${args.minRoleName}" tidak ditemukan.` };
+        }
+
+        const allowedRoles = [...roles.values()]
+          .filter((r) => r && r.id !== guild.id && r.position >= minRole.position)
+          .sort((a, b) => b.position - a.position);
+
+        const catQueries = Array.isArray(args.categoryNames)
+          ? args.categoryNames.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+          : [];
+        if (catQueries.length === 0) {
+          return { error: 'categoryNames wajib diisi minimal 1 nama kategori.' };
+        }
+
+        const validChannels = [...channels.values()].filter(Boolean);
+        const matchedCats = validChannels.filter(
+          (c) =>
+            c.type === ChannelType.GuildCategory &&
+            catQueries.some((q) => c.name.toLowerCase().includes(q))
+        );
+        if (matchedCats.length === 0) {
+          return { error: 'Tidak ada kategori yang cocok dengan categoryNames.' };
+        }
+
+        const opsChannelId = (process.env.OPS_CHANNEL_ID || '1510963420034367650').trim();
+        const catIds = new Set(matchedCats.map((c) => c.id));
+        const childChans = validChannels.filter(
+          (c) =>
+            catIds.has(c.parentId) &&
+            c.id !== opsChannelId &&
+            !/bot-logs/i.test(c.name)
+        );
+
+        const updated = [];
+        const failed = [];
+        for (const ch of [...matchedCats, ...childChans]) {
+          try {
+            await ch.permissionOverwrites.edit(guild.roles.everyone, {
+              ViewChannel: false
+            });
+            for (const r of allowedRoles) {
+              await ch.permissionOverwrites.edit(r, {
+                ViewChannel: true,
+                SendMessages: true,
+                ReadMessageHistory: true
+              });
+            }
+            updated.push(ch.name);
+          } catch (err) {
+            failed.push(`${ch.name}: ${err.message}`);
+          }
+        }
+
+        return {
+          success: true,
+          minRole: minRole.name,
+          allowedRoles: allowedRoles.map((r) => r.name),
+          updatedCount: updated.length,
+          updated,
+          failed
+        };
       }
 
       case 'purge_messages': {
