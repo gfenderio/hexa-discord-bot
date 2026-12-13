@@ -1,7 +1,7 @@
 {
-  "id": "2026-12-13-6",
-  "title": "Tool Pengaturan Permission Granular Per-Channel",
+  "id": "2026-12-13-7",
+  "title": "Auto-Webhook GLaDOS untuk #dota-report",
   "items": [
-    "Menambahkan tool khusus Owner `set_channel_permission` di `src/discord-tools.js` agar Moody Blues bisa langsung mengatur permission allow/deny/clear per-channel (mis. mengunci `#omerta` dan `#dispatches` jadi read-only untuk `@everyone`)."
+    "Memperbarui `src/dota-glados.js` agar otomatis mendeteksi dan memakai webhook `GLaDOS` yang sudah ada di `#dota-report` (atau membuatnya otomatis jika belum ada) tanpa perlu set manual `DOTA_WEBHOOK_URL` di Heroku — sehingga semua laporan Dota 2 24/7 langsung tampil atas nama **GLaDOS** beserta avatarnya."
   ]
 }

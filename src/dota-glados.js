@@ -659,19 +659,19 @@ async function deliverReport(client, { match, analysis }) {
     timestamp: new Date().toISOString(),
   };
 
-  // Prefer webhook if configured (shows "GLaDOS" name); otherwise post directly to #dota-report via Discord client
+  // 1. Prefer explicit DOTA_WEBHOOK_URL if configured in env
   if (DOTA_WEBHOOK_URL) {
-    await fetch(DOTA_WEBHOOK_URL, {
+    const r1 = await fetch(DOTA_WEBHOOK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: 'GLaDOS', embeds: [rawEmbed] }),
     });
-    await fetch(DOTA_WEBHOOK_URL, {
+    const r2 = await fetch(DOTA_WEBHOOK_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username: 'GLaDOS', content }),
     });
-    return;
+    if (r1.ok && r2.ok) return;
   }
 
   const channel = await client.channels.fetch(DOTA_REPORT_CHANNEL_ID).catch(() => null);
@@ -688,6 +688,30 @@ async function deliverReport(client, { match, analysis }) {
     .setFooter(rawEmbed.footer)
     .setTimestamp();
 
+  // 2. Auto-reuse existing GLaDOS webhook in #dota-report (keeps custom avatar!), or create one automatically
+  if (typeof channel.fetchWebhooks === 'function') {
+    try {
+      const hooks = await channel.fetchWebhooks();
+      let hook =
+        hooks.find((h) => h.token && /glados/i.test(h.name || '')) ||
+        hooks.find((h) => h.token);
+      if (!hook && typeof channel.createWebhook === 'function') {
+        hook = await channel.createWebhook({
+          name: 'GLaDOS',
+          reason: 'Auto-created GLaDOS telemetry webhook for #dota-report',
+        });
+      }
+      if (hook) {
+        await hook.send({ username: 'GLaDOS', embeds: [embed] });
+        await hook.send({ username: 'GLaDOS', content });
+        return;
+      }
+    } catch (err) {
+      console.warn('[GLaDOS 24/7] Auto-webhook fallback to bot:', scrub(err?.message || String(err)));
+    }
+  }
+
+  // 3. Final fallback: send directly as Moody Blues
   await channel.send({ embeds: [embed] });
   await channel.send({ content });
 }
