@@ -1,7 +1,8 @@
 {
-  "id": "2026-12-13-7",
-  "title": "Auto-Webhook GLaDOS untuk #dota-report",
+  "id": "2026-12-13-8",
+  "title": "Perbaikan Rotasi Key Gemini & Cooldown Per-Model",
   "items": [
-    "Memperbarui `src/dota-glados.js` agar otomatis mendeteksi dan memakai webhook `GLaDOS` yang sudah ada di `#dota-report` (atau membuatnya otomatis jika belum ada) tanpa perlu set manual `DOTA_WEBHOOK_URL` di Heroku — sehingga semua laporan Dota 2 24/7 langsung tampil atas nama **GLaDOS** beserta avatarnya."
+    "Memperbaiki rotasi round-robin di `src/ai.js`: key mati (`401/403`) kini langsung di-skip selama 6 jam dan cursor langsung maju melewati key gagal agar tidak mengganggu key sehat.",
+    "Mengubah cooldown `429` menjadi per-model (bukan mengunci seluruh key) dan mengizinkan fallback cerdas dari `gemini-3.8-flash` ke `gemini-3.6-flash` saat semua key kena rate-limit pada model utama (tetap tidak fallback ke `flash-lite`)."
   ]
 }

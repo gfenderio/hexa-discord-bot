@@ -15,16 +15,17 @@ import { readDb, withDb } from './storage.js';
 const STAND_NAMES = ['Highway Star', 'Metallica', 'Diver Down', 'Weather Report', 'Catch the Rainbow'];
 
 const COOLDOWN_DEFAULT_MS = 60_000;
-const COOLDOWN_AUTH_MS = 60 * 60_000;
+const COOLDOWN_AUTH_MS = 6 * 60 * 60_000;
 const DAILY_LIMIT_DEFAULT = Number(process.env.GEMINI_DAILY_LIMIT) || 1000;
 const MAX_5XX_PER_MODEL = 2;
 const BACKOFF_5XX_BASE_MS = 800;
 
-// Fallback model otomatis saat model utama kena 5xx/overload di endpoint Google.
+// Fallback model otomatis saat model utama kena 5xx/overload atau semua key kena 429
+// di endpoint Google (kuota tiap model terpisah). Tidak fallback ke flash-lite dari 3.8 agar kualitas tetap terjaga.
 const MODEL_FALLBACKS = {
-  'gemini-3.8-flash': ['gemini-3.6-flash', 'gemini-3.5-flash-lite'],
+  'gemini-3.8-flash': ['gemini-3.6-flash'],
   'gemini-3.5-flash-lite': ['gemini-3.8-flash', 'gemini-3.6-flash'],
-  'gemini-3.6-flash': ['gemini-3.8-flash', 'gemini-3.5-flash-lite']
+  'gemini-3.6-flash': ['gemini-3.8-flash']
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -69,6 +70,7 @@ const pool = ENV.GEMINI_API_KEYS.map((apiKey, i) => ({
   lastError: null,
   cooldownUntil: 0,
   cooldownReason: null,
+  modelCooldowns: {},
   recentTimestamps: []
 }));
 
@@ -143,7 +145,9 @@ async function createCompletion(params) {
       const idx = (cursor + attempt) % pool.length;
       if (triedForNon5xx.has(idx)) continue;
       const entry = pool[idx];
-      if (entry.cooldownUntil > now()) continue;
+      const curNow = now();
+      if (entry.cooldownUntil > curNow) continue;
+      if ((entry.modelCooldowns[model] || 0) > curNow) continue;
 
       triedAny = true;
       try {
@@ -152,6 +156,7 @@ async function createCompletion(params) {
         entry.lastUsedAt = ts;
         entry.lastError = null;
         entry.cooldownReason = null;
+        delete entry.modelCooldowns[model];
         entry.recentTimestamps.push(ts);
         entry.recentTimestamps = entry.recentTimestamps.filter((t) => ts - t < 60_000);
         recordUsage(idx, { ok: true, tokens: res?.usage?.total_tokens || 0 });
@@ -165,19 +170,24 @@ async function createCompletion(params) {
         entry.lastUsedAt = ts;
         entry.lastError = err?.message || String(err);
         recordUsage(idx, { ok: false, tokens: 0 });
-        lastErr = err;
+        // Jangan biarkan 403 dari 1 key mati menutupi 429 dari key sehat lainnya.
+        if (!lastErr || !isKeyAuthError(err) || isKeyAuthError(lastErr)) {
+          lastErr = err;
+        }
 
         if (!isWorthRetrying(err)) throw err;
         if (isKeyAuthError(err)) {
           triedForNon5xx.add(idx);
-          entry.cooldownUntil = now() + COOLDOWN_AUTH_MS;
+          entry.cooldownUntil = ts + COOLDOWN_AUTH_MS;
           entry.cooldownReason = 'auth';
-          console.warn(`[AI] Key "${entry.name}" kena ${err.status} (${entry.lastError}), dilewati selama 1 jam.`);
+          cursor = (idx + 1) % pool.length;
+          console.warn(`[AI] Key "${entry.name}" kena ${err.status} (${entry.lastError}), dilewati selama 6 jam.`);
         } else if (isRateLimit(err)) {
           triedForNon5xx.add(idx);
-          entry.cooldownUntil = now() + cooldownFor(err);
-          entry.cooldownReason = 'rate_limit';
-          console.warn(`[AI] Key "${entry.name}" kena 429, diistirahatkan sampai ${new Date(entry.cooldownUntil).toISOString()}.`);
+          const until = ts + cooldownFor(err);
+          entry.modelCooldowns[model] = until;
+          cursor = (idx + 1) % pool.length;
+          console.warn(`[AI] Key "${entry.name}" (${model}) kena 429, diistirahatkan sampai ${new Date(until).toISOString()}.`);
         } else if (isServerError(err)) {
           serverErrors += 1;
           console.warn(
@@ -192,17 +202,23 @@ async function createCompletion(params) {
       }
     }
 
-    // Lanjut ke model fallback hanya jika kegagalan berasal dari gangguan server (5xx).
-    if (!triedAny || !lastErr || !isServerError(lastErr)) break;
+    // Lanjut ke model fallback jika model ini kena 5xx ATAU semua key sehat sedang kena 429 pada model ini.
+    const shouldTryNextModel =
+      !triedAny || (lastErr && (isServerError(lastErr) || isRateLimit(lastErr)));
+    if (!shouldTryNextModel) break;
     if (m + 1 < modelsToTry.length) {
-      console.warn(`[AI] Model ${model} kena 5xx berturut-turut, mencoba fallback ke ${modelsToTry[m + 1]}...`);
-      await sleep(400);
+      console.warn(`[AI] Model ${model} tidak tersedia (rate-limit/5xx), mencoba fallback ke ${modelsToTry[m + 1]}...`);
+      await sleep(300);
     }
   }
 
   // Semua key habis atau sedang istirahat.
   if (lastErr) throw lastErr;
-  const soonest = Math.min(...pool.map((e) => e.cooldownUntil));
+  const soonestList = pool.map((e) => {
+    const modelWait = Math.min(...modelsToTry.map((mod) => e.modelCooldowns[mod] || 0));
+    return Math.max(e.cooldownUntil || 0, modelWait);
+  });
+  const soonest = Math.min(...soonestList);
   const waitSec = Math.max(0, Math.ceil((soonest - Date.now()) / 1000));
   const err = new Error(`Semua ${pool.length} API key sedang kena rate limit. Coba lagi dalam ${waitSec} detik.`);
   err.status = 429;
@@ -227,12 +243,15 @@ export function getKeyPoolStatus() {
       const daily = readDailyBucket(i);
       const total = daily.ok + daily.fail;
       const rpm = e.recentTimestamps.filter((t) => now - t < 60_000).length;
+      const activeModelUntil = Math.max(0, ...Object.values(e.modelCooldowns || {}));
+      const effectiveUntil = Math.max(e.cooldownUntil || 0, activeModelUntil);
+      const isAuthBlocked = (e.cooldownUntil || 0) > now && e.cooldownReason === 'auth';
       return {
         index: i,
         name: e.name,
-        rateLimited: e.cooldownUntil > now,
-        cooldownUntil: e.cooldownUntil,
-        cooldownReason: e.cooldownUntil > now ? e.cooldownReason : null,
+        rateLimited: effectiveUntil > now,
+        cooldownUntil: effectiveUntil,
+        cooldownReason: isAuthBlocked ? 'auth' : effectiveUntil > now ? 'rate_limit' : null,
         lastUsedAt: e.lastUsedAt,
         lastError: e.lastError,
         ok: daily.ok,
