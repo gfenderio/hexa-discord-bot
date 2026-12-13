@@ -158,7 +158,8 @@ export const MB01_TOOLS_DECLARATION = [
               properties: {
                 channelId: { type: 'string', description: 'ID channel/kategori' },
                 newName: { type: 'string', description: 'Nama baru' },
-                topic: { type: 'string', description: 'Topic baru (opsional)' }
+                topic: { type: 'string', description: 'Topic baru (opsional)' },
+                parentId: { type: 'string', description: 'ID kategori tujuan untuk memindahkan channel (opsional)' }
               },
               required: ['channelId', 'newName'],
               additionalProperties: false
@@ -244,6 +245,30 @@ export const MB01_TOOLS_DECLARATION = [
           roleId: { type: 'string', description: 'ID role yang akan dihapus' }
         },
         required: ['roleId'],
+        additionalProperties: false
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'set_roles_hoist',
+      description:
+        'Khusus Owner: aktifkan/nonaktifkan "Display role members separately from online members" (hoist) untuk semua role atau role tertentu di server agar member tampil di bawah role masing-masing, bukan di Online.',
+      parameters: {
+        type: 'object',
+        properties: {
+          hoist: {
+            type: 'boolean',
+            description: 'true agar member tampil terpisah di bawah role-nya, false untuk mematikan hoist.'
+          },
+          roleNames: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Opsional: daftar nama/potongan nama role tertentu. Kosongkan untuk menerapkan ke semua role non-managed (kecuali @everyone).'
+          }
+        },
+        required: ['hoist'],
         additionalProperties: false
       }
     }
@@ -681,6 +706,9 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
             if (typeof item.topic === 'string' && ch.type === ChannelType.GuildText) {
               patch.topic = item.topic;
             }
+            if (typeof item.parentId === 'string' && item.parentId.trim() && ch.type !== ChannelType.GuildCategory) {
+              patch.parent = item.parentId.trim();
+            }
             await ch.edit(patch);
             results.push({ channelId: ch.id, oldName, newName: ch.name, ok: true });
           } catch (e) {
@@ -759,6 +787,42 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
         const roleName = role.name;
         await role.delete('Deleted by MB01 AI');
         return { success: true, message: `Role ${roleName} deleted.` };
+      }
+
+      case 'set_roles_hoist': {
+        const roles = await guild.roles.fetch();
+        const queries = Array.isArray(args.roleNames)
+          ? args.roleNames.map((s) => String(s).trim().toLowerCase()).filter(Boolean)
+          : [];
+        const targetHoist = Boolean(args.hoist);
+        const candidates = [...roles.values()]
+          .filter((r) => r && r.id !== guild.id && !r.managed)
+          .filter((r) => queries.length === 0 || queries.some((q) => r.name.toLowerCase().includes(q)))
+          .sort((a, b) => b.position - a.position);
+
+        const updated = [];
+        const skipped = [];
+        const failed = [];
+        for (const r of candidates) {
+          if (r.hoist === targetHoist) {
+            skipped.push(r.name);
+            continue;
+          }
+          try {
+            await r.setHoist(targetHoist, 'Updated role hoist by Owner via Moody Blues');
+            updated.push(r.name);
+          } catch (err) {
+            failed.push(`${r.name}: ${err.message}`);
+          }
+        }
+
+        return {
+          success: updated.length > 0 || (failed.length === 0 && skipped.length > 0),
+          hoist: targetHoist,
+          updated,
+          skipped,
+          failed
+        };
       }
 
       case 'set_category_access': {

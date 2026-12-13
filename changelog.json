@@ -1,7 +1,8 @@
 {
-  "id": "2026-12-13-4",
-  "title": "Tool Pengaturan Akses Kategori Berbasis Hierarki Role",
+  "id": "2026-12-13-5",
+  "title": "Tool Hoist Role & Pindah Kategori di Bulk Channel Update",
   "items": [
-    "Menambahkan tool khusus Owner `set_category_access` di `src/discord-tools.js` untuk membatasi akses satu atau beberapa kategori Discord beserta seluruh channel di dalamnya agar hanya bisa dilihat oleh role tertentu ke atas (mis. `Caporegime` ke atas) sambil menjaga `#bot-logs` tetap privat khusus Owner."
+    "Menambahkan tool khusus Owner `set_roles_hoist` di `src/discord-tools.js` untuk mengaktifkan/menonaktifkan tampilan terpisah (hoist) pada semua role agar member tampil di bawah role masing-masing, bukan di daftar Online.",
+    "Menambahkan dukungan `parentId` opsional pada `rename_channels_bulk` sehingga pemindahan channel antar kategori bisa dilakukan sekaligus bersama rename & update deskripsi."
   ]
 }
