@@ -1,7 +1,8 @@
 {
-  "id": "2026-12-13-2",
-  "title": "Hardening Keamanan Tool Eksekusi Khusus Owner",
+  "id": "2026-12-13-3",
+  "title": "Auto-Role Member Baru (Soldato)",
   "items": [
-    "Menambahkan *hard allowlist gate* terpusat di awal `executeMB01Tool` (`src/discord-tools.js`) sehingga member non-Owner secara teknis mustahil mengeksekusi tool admin, role, channel, memori, kalender, atau konfigurasi model — bahkan jika terjadi *prompt injection* atau halusinasi nama tool dari LLM."
+    "Mengaktifkan `GatewayIntentBits.GuildMembers` dan menambahkan listener `Events.GuildMemberAdd` di `src/index.js` agar setiap member baru (non-bot) otomatis mendapatkan role yang mengandung nama **Soldato** (mis. `🗡️・Soldato`).",
+    "Dapat dikustomisasi lewat env var `AUTO_ROLE_NAME` / `AUTO_ROLE_ID` bila suatu saat nama role ingin diganti."
   ]
 }

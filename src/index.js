@@ -35,11 +35,19 @@ const enableMessageContent = String(process.env.ENABLE_MESSAGE_CONTENT ?? '')
   .trim()
   .toLowerCase() === '1';
 
+const enableGuildMembers = String(process.env.ENABLE_GUILD_MEMBERS ?? '1')
+  .trim()
+  .toLowerCase() !== '0';
+
+const AUTO_ROLE_NAME = (process.env.AUTO_ROLE_NAME || 'Soldato').trim();
+const AUTO_ROLE_ID = (process.env.AUTO_ROLE_ID || '').trim();
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
-    ...(enableMessageContent ? [GatewayIntentBits.MessageContent] : [])
+    ...(enableMessageContent ? [GatewayIntentBits.MessageContent] : []),
+    ...(enableGuildMembers ? [GatewayIntentBits.GuildMembers] : [])
   ]
 });
 
@@ -495,6 +503,31 @@ client.on(Events.MessageCreate, async (message) => {
     }
   } catch (e) {
     console.error(e);
+  }
+});
+
+client.on(Events.GuildMemberAdd, async (member) => {
+  try {
+    if (member.user?.bot) return;
+    const roles = member.guild.roles.cache.size > 0
+      ? member.guild.roles.cache
+      : await member.guild.roles.fetch();
+
+    const targetLower = AUTO_ROLE_NAME.toLowerCase();
+    const role = AUTO_ROLE_ID
+      ? roles.get(AUTO_ROLE_ID)
+      : roles.find((r) => r.name.toLowerCase().includes(targetLower));
+
+    if (!role) {
+      console.warn(`[Auto-Role] Role "${AUTO_ROLE_NAME}" tidak ditemukan di guild ${member.guild.name}.`);
+      return;
+    }
+
+    await member.roles.add(role, 'Auto-role new member');
+    console.log(`[Auto-Role] Assigned "${role.name}" to ${member.user.tag}`);
+  } catch (err) {
+    console.error('[Auto-Role] Failed to assign role:', err);
+    reportError('Auto-Role', err).catch(() => {});
   }
 });
 
