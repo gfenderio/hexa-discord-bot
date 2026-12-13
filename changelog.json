@@ -1,8 +1,7 @@
 {
-  "id": "2026-12-13-3",
-  "title": "Auto-Role Member Baru (Soldato)",
+  "id": "2026-12-13-4",
+  "title": "Tool Pengaturan Akses Kategori Berbasis Hierarki Role",
   "items": [
-    "Mengaktifkan `GatewayIntentBits.GuildMembers` dan menambahkan listener `Events.GuildMemberAdd` di `src/index.js` agar setiap member baru (non-bot) otomatis mendapatkan role yang mengandung nama **Soldato** (mis. `🗡️・Soldato`).",
-    "Dapat dikustomisasi lewat env var `AUTO_ROLE_NAME` / `AUTO_ROLE_ID` bila suatu saat nama role ingin diganti."
+    "Menambahkan tool khusus Owner `set_category_access` di `src/discord-tools.js` untuk membatasi akses satu atau beberapa kategori Discord beserta seluruh channel di dalamnya agar hanya bisa dilihat oleh role tertentu ke atas (mis. `Caporegime` ke atas) sambil menjaga `#bot-logs` tetap privat khusus Owner."
   ]
 }
