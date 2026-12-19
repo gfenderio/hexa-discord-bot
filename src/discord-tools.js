@@ -22,6 +22,19 @@ import {
 
 function isPrivateIp(ip) {
   if (!ip) return true;
+  // IPv4-mapped IPv6 (::ffff:a.b.c.d atau ::ffff:7f00:1) dicek sebagai IPv4.
+  const mapped = /^::ffff:(?:0:)?(.+)$/i.exec(ip);
+  if (mapped) {
+    const tail = mapped[1];
+    if (net.isIPv4(tail)) return isPrivateIp(tail);
+    const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(tail);
+    if (hex) {
+      const hi = parseInt(hex[1], 16);
+      const lo = parseInt(hex[2], 16);
+      return isPrivateIp(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+    }
+    return true;
+  }
   if (net.isIPv4(ip)) {
     const [a, b] = ip.split('.').map(Number);
     if (a === 10 || a === 127 || a === 0) return true;
@@ -29,6 +42,7 @@ function isPrivateIp(ip) {
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
     if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast/reserved
     return false;
   }
   const lower = ip.toLowerCase();
@@ -38,10 +52,7 @@ function isPrivateIp(ip) {
     lower.startsWith('fc') ||
     lower.startsWith('fd') ||
     lower.startsWith('fe80') ||
-    lower.startsWith('::ffff:127.') ||
-    lower.startsWith('::ffff:10.') ||
-    lower.startsWith('::ffff:169.254.') ||
-    lower.startsWith('::ffff:192.168.')
+    lower.startsWith('64:ff9b:')
   );
 }
 
@@ -64,6 +75,45 @@ async function assertSafePublicUrl(rawUrl) {
     throw new Error('Host mengarah ke alamat IP privat/internal dan diblokir.');
   }
   return parsed.href;
+}
+
+const MAX_REDIRECTS = 4;
+
+// fetch() bawaan otomatis mengikuti redirect TANPA validasi ulang, sehingga URL publik
+// bisa me-redirect ke 169.254.169.254/localhost. Di sini tiap hop divalidasi ulang.
+async function safeFetch(rawUrl, options = {}) {
+  let url = await assertSafePublicUrl(rawUrl);
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const res = await fetch(url, { ...options, redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
+      await res.body?.cancel().catch(() => {});
+      url = await assertSafePublicUrl(new URL(res.headers.get('location'), url).href);
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Terlalu banyak redirect.');
+}
+
+// Baca body dengan batas ukuran agar URL file raksasa tidak membuat dyno kehabisan memori.
+async function readBodyCapped(res, maxBytes) {
+  const declared = Number(res.headers.get('content-length') || 0);
+  if (declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`Konten terlalu besar (${Math.round(declared / 1024)} KB).`);
+  }
+  if (!res.body) return Buffer.alloc(0);
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of res.body) {
+    total += chunk.length;
+    if (total > maxBytes) {
+      await res.body.cancel().catch(() => {});
+      throw new Error(`Konten melebihi batas ${Math.round(maxBytes / 1024)} KB.`);
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 export const MB01_TOOLS_DECLARATION = [
@@ -1134,13 +1184,15 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
 
           for (const imgUrl of sortedUrls) {
             try {
-              const safeImgUrl = await assertSafePublicUrl(imgUrl);
-              const r = await fetch(safeImgUrl, { headers, signal: AbortSignal.timeout(6000) });
+              const r = await safeFetch(imgUrl, { headers, signal: AbortSignal.timeout(6000) });
               const ct = (r.headers.get('content-type') || '').toLowerCase();
-              if (!r.ok || !ct.startsWith('image/')) continue;
-              const ab = await r.arrayBuffer();
-              if (ab.byteLength < 2048 || ab.byteLength > 8 * 1024 * 1024) continue;
-              buffer = Buffer.from(ab);
+              if (!r.ok || !ct.startsWith('image/')) {
+                await r.body?.cancel().catch(() => {});
+                continue;
+              }
+              const ab = await readBodyCapped(r, 8 * 1024 * 1024);
+              if (ab.byteLength < 2048) continue;
+              buffer = ab;
               chosenUrl = imgUrl;
               if (ct.includes('png')) ext = 'png';
               else if (ct.includes('webp')) ext = 'webp';
@@ -1329,13 +1381,20 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
 
       case 'read_url': {
         try {
-          const safeUrl = await assertSafePublicUrl(args.url);
-          const res = await fetch(safeUrl, {
+          const res = await safeFetch(String(args.url || ''), {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
             signal: AbortSignal.timeout(8000)
           });
-          if (!res.ok) throw new Error(`Status ${res.status}`);
-          const html = await res.text();
+          if (!res.ok) {
+            await res.body?.cancel().catch(() => {});
+            throw new Error(`Status ${res.status}`);
+          }
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (ct && !/text\/|html|xml|json/.test(ct)) {
+            await res.body?.cancel().catch(() => {});
+            throw new Error(`Tipe konten tidak didukung: ${ct.split(';')[0]}`);
+          }
+          const html = (await readBodyCapped(res, 3 * 1024 * 1024)).toString('utf8');
           const $ = cheerio.load(html);
           // Remove scripts, styles, navs
           $('script, style, nav, footer, header, aside, noscript, svg').remove();

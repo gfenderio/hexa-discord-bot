@@ -1,8 +1,12 @@
 {
-  "id": "2026-12-19-1",
-  "title": "Fix Reply Lampiran Gambar & Sintesis Akhir Saat Batas Tool Tercapai",
+  "id": "2026-12-19-2",
+  "title": "AI Tahan Overload 503 + Audit Efisiensi & Keamanan",
   "items": [
-    "Moody Blues kini otomatis mengambil teks & lampiran gambar dari pesan yang di-reply (`message.reference`), bahkan jika pesan aslinya sudah lama di atas chat.",
-    "Saat batas iterasi tool (5x) tercapai, bot tidak lagi langsung berhenti dengan pesan error kosong, melainkan otomatis menjalankan 1 giliran sintesis akhir tanpa tool agar semua data yang sudah dicari tetap dirangkum jadi jawaban."
+    "Saat Gemini membalas 503 (server sibuk), bot mencoba ulang hingga 3x per model dengan jeda bertahap (1s → 2s → 4s) sebelum pindah ke model cadangan.",
+    "Jika semua model Flash ikut overload, bot memakai `gemini-3.5-flash-lite` sebagai jalan terakhir agar tetap menjawab. Model `pro` dan `argon` kini juga punya fallback otomatis ke Flash.",
+    "Penulisan state ke Heroku Postgres kini digabung (debounce 1,5 detik) dan disimpan paksa saat SIGTERM, bukan upsert seluruh state di setiap request AI/pesan thread.",
+    "`read_url` & `search_image` kini memvalidasi ulang setiap redirect (cegah SSRF ke IP internal), menolak IPv4-mapped IPv6 privat, dan membatasi ukuran unduhan (3 MB teks / 8 MB gambar).",
+    "Watcher GLaDOS Dota kini punya timeout 15 detik ke OpenDota agar tidak macet permanen, dan tidak lagi menyimpan peta hero/item kosong selamanya saat OpenDota gagal.",
+    "Webhook GitHub langsung membalas 202 lalu memproses review AI di latar belakang, agar tidak kena timeout 10 detik dari GitHub."
   ]
 }

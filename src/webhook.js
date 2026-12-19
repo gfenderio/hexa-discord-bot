@@ -74,14 +74,18 @@ export function startWebhookServer(discordClient) {
         return res.status(200).send('No commits');
       }
 
+      // GitHub memutus delivery setelah 10 detik; fetch patch + review AI bisa lebih lama.
+      // Balas 202 dulu, lanjut proses di latar belakang.
+      res.status(202).send('Accepted');
+
       const guild = discordClient.guilds.cache.get(ENV.GUILD_ID) || discordClient.guilds.cache.first();
-      if (!guild) return res.status(200).send('No guild found');
+      if (!guild) return;
 
       const channel =
         guild.channels.cache.find((c) => c.isTextBased() && c.name.includes('general')) ||
         guild.channels.cache.find((c) => c.isTextBased());
 
-      if (!channel) return res.status(200).send('No channel found');
+      if (!channel) return;
 
       let combinedPatch = '';
       for (const commit of commits.slice(0, 3)) {
@@ -130,9 +134,10 @@ ${combinedPatch.slice(0, 15000)}
 
           await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
         } catch (error) {
-          console.error('AI Code Review Failed:', error.message);
+          console.error('AI Code Review Failed:', scrub(error.message || ''));
         }
       }
+      return;
     }
 
     res.status(200).send('OK');

@@ -17,16 +17,23 @@ const STAND_NAMES = ['Highway Star', 'Metallica', 'Diver Down', 'Weather Report'
 const COOLDOWN_DEFAULT_MS = 60_000;
 const COOLDOWN_AUTH_MS = 6 * 60 * 60_000;
 const DAILY_LIMIT_DEFAULT = Number(process.env.GEMINI_DAILY_LIMIT) || 1000;
-const MAX_5XX_PER_MODEL = 2;
-const BACKOFF_5XX_BASE_MS = 800;
+const MAX_5XX_PER_MODEL = 3;
+const BACKOFF_5XX_BASE_MS = 1000;
+const BACKOFF_5XX_MAX_MS = 5000;
 
 // Fallback model otomatis saat model utama kena 5xx/overload atau semua key kena 429
 // di endpoint Google (kuota tiap model terpisah). Tidak fallback ke flash-lite dari 3.8 agar kualitas tetap terjaga.
 const MODEL_FALLBACKS = {
   'gemini-3.8-flash': ['gemini-3.6-flash'],
   'gemini-3.5-flash-lite': ['gemini-3.8-flash', 'gemini-3.6-flash'],
-  'gemini-3.6-flash': ['gemini-3.8-flash']
+  'gemini-3.6-flash': ['gemini-3.8-flash'],
+  'gemini-3.1-pro-preview': ['gemini-3.8-flash', 'gemini-3.6-flash'],
+  'gemini-4-argon': ['gemini-3.8-flash', 'gemini-3.6-flash']
 };
+
+// Jalan terakhir khusus saat SEMUA model di atas kena 5xx/overload (bukan 429):
+// jawaban dari flash-lite tetap lebih baik daripada error 503 ke user.
+const LAST_RESORT_5XX_MODEL = 'gemini-3.5-flash-lite';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -121,6 +128,7 @@ async function createCompletion(params) {
     isGoogleEndpoint && MODEL_FALLBACKS[primaryModel]
       ? [primaryModel, ...MODEL_FALLBACKS[primaryModel]]
       : [primaryModel];
+  const hasLastResort = isGoogleEndpoint && !modelsToTry.includes(LAST_RESORT_5XX_MODEL);
 
   const now = () => Date.now();
   let lastErr = null;
@@ -197,7 +205,8 @@ async function createCompletion(params) {
             cursor = (idx + 1) % pool.length;
             break;
           }
-          await sleep(BACKOFF_5XX_BASE_MS + Math.floor(Math.random() * 400));
+          const backoff = Math.min(BACKOFF_5XX_MAX_MS, BACKOFF_5XX_BASE_MS * 2 ** (serverErrors - 1));
+          await sleep(backoff + Math.floor(Math.random() * 500));
         }
       }
     }
@@ -206,6 +215,10 @@ async function createCompletion(params) {
     const shouldTryNextModel =
       !triedAny || (lastErr && (isServerError(lastErr) || isRateLimit(lastErr)));
     if (!shouldTryNextModel) break;
+    // Semua model normal habis dan error terakhir 5xx: tambahkan flash-lite sebagai jalan terakhir.
+    if (m + 1 === modelsToTry.length && hasLastResort && lastErr && isServerError(lastErr)) {
+      modelsToTry.push(LAST_RESORT_5XX_MODEL);
+    }
     if (m + 1 < modelsToTry.length) {
       console.warn(`[AI] Model ${model} tidak tersedia (rate-limit/5xx), mencoba fallback ke ${modelsToTry[m + 1]}...`);
       await sleep(300);

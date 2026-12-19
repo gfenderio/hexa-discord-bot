@@ -12,7 +12,7 @@ import {
   GatewayIntentBits
 } from 'discord.js';
 import { ENV } from './env.js';
-import { initStorage, withDb } from './storage.js';
+import { flushStorage, initStorage, readDb, withDb } from './storage.js';
 import { buildMB01WelcomeEmbed, handleMB01Message } from './mb01.js';
 import { startSportsReminder } from './sports-reminder.js';
 import { startPersonalReminders } from './reminders.js';
@@ -56,6 +56,13 @@ initOpsLog(client);
 process.on('unhandledRejection', (reason) => {
   console.error('[Process] Unhandled Rejection:', reason);
   reportError('Unhandled Rejection', reason).catch(() => {});
+});
+
+// Heroku mengirim SIGTERM saat restart/deploy: simpan state tertunda sebelum dyno mati.
+process.once('SIGTERM', async () => {
+  await flushStorage().catch(() => {});
+  client.destroy();
+  process.exit(0);
 });
 
 process.on('uncaughtException', (err) => {
@@ -390,11 +397,7 @@ client.on(Events.MessageCreate, async (message) => {
 
     // 1) Mode thread /mb01: khusus Owner, semua pesan di thread langsung dijawab tanpa perlu tag
     if (isOwner && message.channel?.isThread?.()) {
-      let metaMb01 = null;
-      withDb((db) => {
-        metaMb01 = db.mb01Threads?.[message.channelId] ?? null;
-        return db;
-      });
+      const metaMb01 = readDb().mb01Threads?.[message.channelId] ?? null;
 
       if (metaMb01) {
         const text = message.content?.trim() ?? '';
@@ -533,13 +536,12 @@ client.on(Events.GuildMemberAdd, async (member) => {
 
 client.on(Events.ThreadDelete, async (thread) => {
   try {
+    if (!readDb().mb01Threads?.[thread.id]) return;
     withDb((db) => {
-      if (db.mb01Threads && db.mb01Threads[thread.id]) {
-        delete db.mb01Threads[thread.id];
-        console.log(`🗑️ Thread ${thread.id} dihapus dari Discord. Membersihkan database metadata.`);
-      }
+      delete db.mb01Threads[thread.id];
       return db;
     });
+    console.log(`🗑️ Thread ${thread.id} dihapus dari Discord. Membersihkan database metadata.`);
   } catch (err) {
     console.error('⚠️ Gagal membersihkan thread metadata saat dihapus:', err);
   }

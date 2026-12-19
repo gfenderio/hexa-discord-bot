@@ -22,6 +22,11 @@ let pool = null;
 let cache = null;
 let mode = 'local-file';
 let writeQueue = Promise.resolve();
+// Debounce penulisan ke Postgres: cache di memori selalu langsung ter-update, tapi
+// upsert JSONB seluruh state cukup sekali per jendela ini (bukan per AI request/pesan).
+const PG_FLUSH_DELAY_MS = 1500;
+let flushTimer = null;
+let dirty = false;
 
 function clone(obj) {
   return JSON.parse(JSON.stringify(obj));
@@ -112,22 +117,41 @@ export function readDb() {
   return clone(cache);
 }
 
+function flushToPostgres() {
+  flushTimer = null;
+  if (!dirty || mode !== 'postgres' || !pool) return writeQueue;
+  dirty = false;
+  const payload = JSON.stringify(cache);
+  writeQueue = writeQueue
+    .then(() =>
+      pool.query(
+        `INSERT INTO bot_state (id, data, updated_at)
+         VALUES ($1, $2::jsonb, NOW())
+         ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+        ['main', payload]
+      )
+    )
+    .catch((err) => {
+      dirty = true;
+      if (!flushTimer) flushTimer = setTimeout(flushToPostgres, PG_FLUSH_DELAY_MS * 10);
+      console.error('[Storage] Gagal simpan ke Postgres:', err.message);
+    });
+  return writeQueue;
+}
+
+/** Paksa semua perubahan tertunda tersimpan (dipanggil saat SIGTERM/shutdown). */
+export async function flushStorage() {
+  if (flushTimer) clearTimeout(flushTimer);
+  await flushToPostgres();
+}
+
 export function writeDb(next) {
   const normalized = normalize(next);
   cache = normalized;
 
   if (mode === 'postgres' && pool) {
-    const payload = JSON.stringify(normalized);
-    writeQueue = writeQueue
-      .then(() =>
-        pool.query(
-          `INSERT INTO bot_state (id, data, updated_at)
-           VALUES ($1, $2::jsonb, NOW())
-           ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
-          ['main', payload]
-        )
-      )
-      .catch((err) => console.error('[Storage] Gagal simpan ke Postgres:', err.message));
+    dirty = true;
+    if (!flushTimer) flushTimer = setTimeout(flushToPostgres, PG_FLUSH_DELAY_MS);
   } else {
     writeLocalDb(normalized);
   }
@@ -135,7 +159,7 @@ export function writeDb(next) {
 
 export function withDb(mutator) {
   const db = readDb();
-  const next = mutator(clone(db)) ?? db;
+  const next = mutator(db) ?? db;
   writeDb(next);
   return next;
 }

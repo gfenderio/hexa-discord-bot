@@ -45,8 +45,8 @@ async function getHeroIdMap() {
   if (!heroMapPromise) {
     heroMapPromise = (async () => {
       try {
-        const res = await fetch('https://api.opendota.com/api/constants/heroes');
-        if (!res.ok) return {};
+        const res = await fetch('https://api.opendota.com/api/constants/heroes', { signal: AbortSignal.timeout(15_000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const byId = {};
         for (const val of Object.values(data || {})) {
@@ -56,6 +56,7 @@ async function getHeroIdMap() {
         }
         return byId;
       } catch {
+        heroMapPromise = null; // jangan cache kegagalan selamanya; coba lagi di poll berikutnya
         return {};
       }
     })();
@@ -67,8 +68,8 @@ async function getItemIdMap() {
   if (!itemMapPromise) {
     itemMapPromise = (async () => {
       try {
-        const res = await fetch('https://api.opendota.com/api/constants/items');
-        if (!res.ok) return {};
+        const res = await fetch('https://api.opendota.com/api/constants/items', { signal: AbortSignal.timeout(15_000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const byId = {};
         for (const [key, val] of Object.entries(data || {})) {
@@ -78,6 +79,7 @@ async function getItemIdMap() {
         }
         return byId;
       } catch {
+        itemMapPromise = null;
         return {};
       }
     })();
@@ -412,7 +414,7 @@ async function analyzeAndBuildReport(steam32, recent, targetMatch) {
   let fullMatch = null;
   let playerDetail = null;
   try {
-    const res = await fetch(`https://api.opendota.com/api/matches/${targetMatch.match_id}`);
+    const res = await fetch(`https://api.opendota.com/api/matches/${targetMatch.match_id}`, { signal: AbortSignal.timeout(15_000) });
     if (res.ok) {
       fullMatch = await res.json();
       playerDetail = (fullMatch.players || []).find(
@@ -723,7 +725,7 @@ async function pollOnce(client) {
 
   pollBusy = true;
   try {
-    const res = await fetch(`https://api.opendota.com/api/players/${steam32}/recentMatches`);
+    const res = await fetch(`https://api.opendota.com/api/players/${steam32}/recentMatches`, { signal: AbortSignal.timeout(15_000) });
     if (!res.ok) return;
     const recent = await res.json();
     if (!Array.isArray(recent) || recent.length === 0) return;
