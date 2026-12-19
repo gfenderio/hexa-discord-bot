@@ -1,8 +1,8 @@
 {
-  "id": "2026-12-13-8",
-  "title": "Perbaikan Rotasi Key Gemini & Cooldown Per-Model",
+  "id": "2026-12-19-1",
+  "title": "Fix Reply Lampiran Gambar & Sintesis Akhir Saat Batas Tool Tercapai",
   "items": [
-    "Memperbaiki rotasi round-robin di `src/ai.js`: key mati (`401/403`) kini langsung di-skip selama 6 jam dan cursor langsung maju melewati key gagal agar tidak mengganggu key sehat.",
-    "Mengubah cooldown `429` menjadi per-model (bukan mengunci seluruh key) dan mengizinkan fallback cerdas dari `gemini-3.8-flash` ke `gemini-3.6-flash` saat semua key kena rate-limit pada model utama (tetap tidak fallback ke `flash-lite`)."
+    "Moody Blues kini otomatis mengambil teks & lampiran gambar dari pesan yang di-reply (`message.reference`), bahkan jika pesan aslinya sudah lama di atas chat.",
+    "Saat batas iterasi tool (5x) tercapai, bot tidak lagi langsung berhenti dengan pesan error kosong, melainkan otomatis menjalankan 1 giliran sintesis akhir tanpa tool agar semua data yang sudah dicari tetap dirangkum jadi jawaban."
   ]
 }

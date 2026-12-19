@@ -332,6 +332,41 @@ ${ownerRules}
     const contextHeader = `[${roleTag} · ${senderName} · ${chanName} · ${wibTodayLabel()} WIB]`;
 
     let currentContent = [];
+    // Jika user me-reply pesan tertentu (termasuk pesan lama yang punya gambar/teks), ikut sertakan kontennya.
+    if (reactTarget?.reference?.messageId) {
+      try {
+        const refMsg = await thread.messages.fetch(reactTarget.reference.messageId).catch(() => null);
+        if (refMsg) {
+          const refAuthor = refMsg.member?.displayName || refMsg.author?.username || 'user';
+          const refText = (refMsg.content || '').trim();
+          const refImages = refMsg.attachments
+            ? [...refMsg.attachments.values()].filter((a) => a.contentType?.startsWith('image/')).slice(0, 2)
+            : [];
+          if (refText || refImages.length > 0) {
+            currentContent.push({
+              type: 'text',
+              text: `[Konteks pesan yang di-reply dari ${refAuthor}${refText ? `: "${refText.slice(0, 800)}"` : ' (lampiran gambar di bawah)'}]`
+            });
+            for (const att of refImages) {
+              if (att.size && att.size > MAX_ATTACHMENT_BYTES) continue;
+              const res = await fetch(att.url, { signal: AbortSignal.timeout(8000) });
+              if (res.ok) {
+                const buffer = Buffer.from(await res.arrayBuffer());
+                currentContent.push({
+                  type: 'image_url',
+                  image_url: {
+                    url: `data:${att.contentType};base64,${buffer.toString('base64')}`
+                  }
+                });
+              }
+            }
+          }
+        }
+      } catch (e) {
+        console.error('Failed to fetch replied message context:', e);
+      }
+    }
+
     if (messageText) {
       currentContent.push({ type: 'text', text: `${contextHeader}\n${messageText}` });
     } else {
@@ -495,7 +530,34 @@ ${ownerRules}
       }
 
       if (iterations >= MAX_TOOL_ITERATIONS && !succeeded) {
-        await thread.send(`⚠️ *Batas iterasi tool (${MAX_TOOL_ITERATIONS}) tercapai.*`);
+        // Paksa 1 giliran sintesis akhir TANPA tools agar semua hasil pencarian yang sudah dikumpulkan
+        // tidak terbuang percuma.
+        currentStep = 'merangkum jawaban akhir';
+        history.push({
+          role: 'user',
+          content:
+            'Tool call limit reached. Do NOT call any more tools. Synthesize your best, clearest final answer right now using all the information you have already gathered above.'
+        });
+        const finalReq = {
+          model: modelToUse,
+          messages: history,
+          temperature: 0.7
+        };
+        if (reasoningEffort) finalReq.reasoning_effort = reasoningEffort;
+        const finalRes = await openai.chat.completions.create(finalReq);
+        const finalCleaned = discordizeMarkdown(finalRes?.choices?.[0]?.message?.content || '');
+        if (finalCleaned) {
+          statusActive = false;
+          if (statusMsg) {
+            await statusMsg.delete().catch(() => {});
+            statusMsg = null;
+          }
+          await sendReplyChunks(thread, finalCleaned, replyToMessage);
+          replyToMessage = null;
+          succeeded = true;
+        } else {
+          await thread.send(`⚠️ *Batas iterasi tool (${MAX_TOOL_ITERATIONS}) tercapai.*`);
+        }
       }
     } finally {
       statusActive = false;
