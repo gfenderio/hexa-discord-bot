@@ -1,0 +1,40 @@
+{
+  "name": "moody-dota",
+  "version": "1.0.0",
+  "description": "Moody Dota — Asisten pribadi Dota 2 bertema Moody Blues (100% VAC-safe via Valve GSI, OpenDota, Gemini AI & Discord)",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev:vite": "vite --port 5173 --strictPort",
+    "dev:electron": "wait-on http://127.0.0.1:5173 && cross-env NODE_ENV=development electron .",
+    "dev": "concurrently -k -n VITE,ELECTRON -c cyan,magenta \"npm run dev:vite\" \"npm run dev:electron\"",
+    "build": "vite build",
+    "start": "electron .",
+    "sim:gsi": "node scripts/sim-gsi.mjs"
+  },
+  "keywords": [
+    "dota2",
+    "gsi",
+    "electron",
+    "gemini",
+    "opendota",
+    "discord"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "express": "^5.1.0",
+    "kokoro-js": "^1.2.1",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^36.2.1",
+    "tailwindcss": "^4.1.7",
+    "vite": "^6.3.5",
+    "wait-on": "^8.0.3"
+  }
+}
