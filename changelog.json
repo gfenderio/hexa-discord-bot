@@ -1,12 +1,10 @@
 {
-  "id": "2026-12-19-2",
-  "title": "AI Tahan Overload 503 + Audit Efisiensi & Keamanan",
+  "id": "2026-12-19-3",
+  "title": "Bersih-Bersih Keamanan & Stabilitas",
   "items": [
-    "Saat Gemini membalas 503 (server sibuk), bot mencoba ulang hingga 3x per model dengan jeda bertahap (1s → 2s → 4s) sebelum pindah ke model cadangan.",
-    "Jika semua model Flash ikut overload, bot memakai `gemini-3.5-flash-lite` sebagai jalan terakhir agar tetap menjawab. Model `pro` dan `argon` kini juga punya fallback otomatis ke Flash.",
-    "Penulisan state ke Heroku Postgres kini digabung (debounce 1,5 detik) dan disimpan paksa saat SIGTERM, bukan upsert seluruh state di setiap request AI/pesan thread.",
-    "`read_url` & `search_image` kini memvalidasi ulang setiap redirect (cegah SSRF ke IP internal), menolak IPv4-mapped IPv6 privat, dan membatasi ukuran unduhan (3 MB teks / 8 MB gambar).",
-    "Watcher GLaDOS Dota kini punya timeout 15 detik ke OpenDota agar tidak macet permanen, dan tidak lagi menyimpan peta hero/item kosong selamanya saat OpenDota gagal.",
-    "Webhook GitHub langsung membalas 202 lalu memproses review AI di latar belakang, agar tidak kena timeout 10 detik dari GitHub."
+    "Generate gambar (Pollinations) tidak lagi memalsukan header `X-Forwarded-For` dengan IP acak.",
+    "Auto Code Review dari webhook GitHub kini dikirim ke channel ops privat, bukan channel publik #general, agar potongan source code tidak terlihat member.",
+    "Saat terjadi crash tak tertangani (`uncaughtException`), bot melapor ke ops, menyimpan state, lalu restart bersih via Heroku alih-alih jalan terus dalam kondisi rusak.",
+    "`set_9router_model` kini hanya menerima nama model yang valid (lite/flash/pro/argon atau nama Gemini lengkap), mencegah thread rusak karena salah ketik."
   ]
 }

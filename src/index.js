@@ -65,9 +65,16 @@ process.once('SIGTERM', async () => {
   process.exit(0);
 });
 
-process.on('uncaughtException', (err) => {
+// Setelah uncaughtException state proses tidak bisa dipercaya lagi: lapor, simpan state,
+// lalu exit agar Heroku me-restart dyno dalam keadaan bersih.
+process.on('uncaughtException', async (err) => {
   console.error('[Process] Uncaught Exception:', err);
-  reportError('Uncaught Exception', err).catch(() => {});
+  const timeout = new Promise((r) => setTimeout(r, 5000));
+  await Promise.race([
+    Promise.allSettled([reportError('Uncaught Exception', err), flushStorage()]),
+    timeout
+  ]);
+  process.exit(1);
 });
 
 // Web server dinyalakan duluan, sebelum login Discord. Heroku membunuh dyno web
@@ -177,11 +184,7 @@ client.on(Events.InteractionCreate, async (interaction) => {
 
       for (const model of modelsToTry) {
         finalImageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?seed=${seed}&nologo=true&model=${model}`;
-        const randomIp = `${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}`;
-        res = await fetch(finalImageUrl, {
-          headers: { 'X-Forwarded-For': randomIp },
-          signal: AbortSignal.timeout(12000)
-        });
+        res = await fetch(finalImageUrl, { signal: AbortSignal.timeout(12000) });
         if (res.ok) break;
       }
 

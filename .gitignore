@@ -3,3 +3,8 @@ node_modules/
 .data/
 *.log
 
+
+# Eksperimen lokal & clone bot referensi (tidak di-deploy)
+scratch/
+temp-bot/
+temp-evobot/

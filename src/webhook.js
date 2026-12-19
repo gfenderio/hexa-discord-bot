@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { EmbedBuilder } from 'discord.js';
-import { ENV } from './env.js';
 import { openai } from './ai.js';
 import { storageStatus } from './storage.js';
 import { scrub } from './redact.js';
+import { getOpsChannel } from './ops-log.js';
 
 const app = express();
 app.use(
@@ -78,13 +78,9 @@ export function startWebhookServer(discordClient) {
       // Balas 202 dulu, lanjut proses di latar belakang.
       res.status(202).send('Accepted');
 
-      const guild = discordClient.guilds.cache.get(ENV.GUILD_ID) || discordClient.guilds.cache.first();
-      if (!guild) return;
-
-      const channel =
-        guild.channels.cache.find((c) => c.isTextBased() && c.name.includes('general')) ||
-        guild.channels.cache.find((c) => c.isTextBased());
-
+      // Review kode bisa berisi potongan source repo privat: kirim hanya ke channel ops (privat Owner),
+      // bukan channel publik seperti #general.
+      const channel = await getOpsChannel(discordClient);
       if (!channel) return;
 
       let combinedPatch = '';

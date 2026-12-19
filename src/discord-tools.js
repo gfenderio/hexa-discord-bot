@@ -1114,13 +1114,7 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
 
             for (const model of modelsToTry) {
               finalImageUrl = `https://image.pollinations.ai/prompt/${safePrompt}?seed=${seed}&nologo=true&model=${model}`;
-              // Generate random IP to bypass shared IPv6 queue limits
-              const randomIp = `${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}.${Math.floor(Math.random()*255)}`;
-              
-              res = await fetch(finalImageUrl, {
-                headers: { 'X-Forwarded-For': randomIp },
-                signal: AbortSignal.timeout(12000)
-              });
+              res = await fetch(finalImageUrl, { signal: AbortSignal.timeout(12000) });
               if (res.ok) break;
             }
 
@@ -1310,6 +1304,15 @@ export async function executeMB01Tool(name, args, { guild, thread, isOwner = fal
         if (!thread) {
           return { error: 'Tool ini hanya dapat dijalankan di dalam thread AI (mb01).' };
         }
+        const ALLOWED_MODELS = new Set([
+          'lite', 'flash', 'pro', 'argon',
+          'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-pro-preview', 'gemini-4-argon'
+        ]);
+        const modelName = String(args.model_name || '').trim();
+        if (!ALLOWED_MODELS.has(modelName)) {
+          return { error: `Model "${modelName}" tidak dikenal. Pilihan: ${[...ALLOWED_MODELS].join(', ')}.` };
+        }
+        args.model_name = modelName;
         let updated = false;
         withDb((db) => {
           if (db.mb01Threads && db.mb01Threads[thread.id]) {
